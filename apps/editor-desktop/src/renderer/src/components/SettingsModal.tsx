@@ -288,6 +288,9 @@ function ApprovalToggle({
         <span className="muted small">{description}</span>
       </div>
       <div className="approval-row-control">
+        <span className={`approval-state ${ask ? 'is-ask' : 'is-auto'}`}>
+          {ask ? '每次询问' : '自动放行'}
+        </span>
         <label className="switch" title={stateText}>
           <input
             type="checkbox"

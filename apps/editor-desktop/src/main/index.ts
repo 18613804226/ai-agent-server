@@ -4,6 +4,7 @@ import { join } from 'path';
 import { registerIpc, titleBarOverlayFor } from './ipc.js';
 import { ensureDemoWorkspace } from './demo-workspace.js';
 import { loadEnv } from './env.js';
+import { getConfig, setConfig } from './config.js';
 
 // 必须在 registerIpc / getConfig 之前加载，provider 的 key 从 env 读取
 loadEnv();
@@ -88,7 +89,12 @@ function createWindow(): void {
 app.whenReady().then(() => {
   // 去掉 Electron 默认的英文菜单栏：它由系统绘制，配色不跟随应用主题
   Menu.setApplicationMenu(null);
-  ensureDemoWorkspace();
+  const demoDir = ensureDemoWorkspace();
+  // 首次启动（尚未配置任何工作区）时，默认打开内置演示文件夹
+  const cfg = getConfig();
+  if (!cfg.local.workspaceRoots || cfg.local.workspaceRoots.length === 0) {
+    setConfig({ ...cfg, local: { ...cfg.local, workspaceRoots: [demoDir] } });
+  }
   registerIpc();
   createWindow();
   // 内置浏览器（<webview>）调试：开发模式自动打开 DevTools，并打印加载失败

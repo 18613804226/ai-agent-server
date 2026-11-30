@@ -210,10 +210,11 @@ export function ProviderModal({
           <label className="field">
             API Key
             <input
+              type="password"
               value={draft.apiKey ?? ''}
               onChange={(e) => update({ apiKey: e.target.value })}
               placeholder="直接填 key（会保存到本地配置）"
-              autoComplete="off"
+              autoComplete="new-password"
               spellCheck={false}
             />
             <span className="hint">
