@@ -24,7 +24,7 @@ jobs:
           script: |
             set -e
             # 1. 进入服务器上的项目源码目录（根据你的实际路径调整）
-            cd /root/dietai-backend/ai-agent-server
+            cd /srv/apps/ai-agent-server
 
             # 2. 强制对齐远端：fetch + reset --hard。
             #    用 pull 时若本地有改动/分叉会静默失败 → 源码没更新 → Docker 全部命中缓存
@@ -67,3 +67,4 @@ jobs:
 
             # 6. 清理未使用的旧镜像，防止服务器磁盘被撑满.
             docker image prune -f
+            docker builder prune -a --keep-storage=3GB -f
