@@ -24,7 +24,7 @@ services:
         reservations:
           memory: 256M
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -74,7 +74,7 @@ services:
         reservations:
           memory: 384M
     ports:
-      - "4001:3000"
+      - "127.0.0.1:4001:3000"
     volumes:
       # ⚠️ 图片和聊天附件都写在容器可写层；不挂卷的话每次重建 backend 容器
       #    （每次部署都会 Recreate）文件就没了，但 DB 里的 URL 还在 → 历史图片 404。
