@@ -5,11 +5,30 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from 'react';
 
 type ControlKey = 'min' | 'max' | 'close';
 
-/** 自定义窗口右上角控制按钮（最小化 / 最大化还原 / 关闭），随应用主题同一帧切换配色 */
+function Glyph({ children }: { children: ReactNode }) {
+  return (
+    <svg
+      viewBox="0 0 10 10"
+      width="10"
+      height="10"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {children}
+    </svg>
+  );
+}
+
+/** 自绘窗口控制按钮；Windows / Linux 共用，确保跟随页面遮罩和主题。 */
 export function WindowControls() {
   const showControls =
     Boolean(window.electron?.window) && window.electron.platform !== 'darwin';
@@ -103,17 +122,9 @@ export function WindowControls() {
           void window.electron.window?.minimize();
         }}
       >
-        <svg
-          viewBox="0 0 10 10"
-          width="10"
-          height="10"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.15"
-          aria-hidden="true"
-        >
-          <path d="M0.5 5h9" />
-        </svg>
+        <Glyph>
+          <path d="M0 5.5h10" />
+        </Glyph>
       </button>
       <button
         type="button"
@@ -130,30 +141,14 @@ export function WindowControls() {
         }}
       >
         {maximized ? (
-          <svg
-            viewBox="0 0 10 10"
-            width="10"
-            height="10"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.15"
-            aria-hidden="true"
-          >
-            <path d="M2.5 2.5V1h6.5v6.5h-1.5" />
-            <rect x="1" y="2.5" width="6.5" height="6.5" />
-          </svg>
+          <Glyph>
+            <path d="M2.5 2.5v-1a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-1" />
+            <rect x=".5" y="2.5" width="7" height="7" rx="1" />
+          </Glyph>
         ) : (
-          <svg
-            viewBox="0 0 10 10"
-            width="10"
-            height="10"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.15"
-            aria-hidden="true"
-          >
-            <rect x="1" y="1" width="8" height="8" />
-          </svg>
+          <Glyph>
+            <rect x=".5" y=".5" width="9" height="9" rx="1.5" />
+          </Glyph>
         )}
       </button>
       <button
@@ -167,18 +162,9 @@ export function WindowControls() {
         }
         onClick={() => void window.electron.window?.close()}
       >
-        <svg
-          viewBox="0 0 10 10"
-          width="10"
-          height="10"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.2"
-          strokeLinecap="round"
-          aria-hidden="true"
-        >
-          <path d="M1.2 1.2 8.8 8.8M8.8 1.2 1.2 8.8" />
-        </svg>
+        <Glyph>
+          <path d="M0 0l10 10M10 0L0 10" />
+        </Glyph>
       </button>
     </div>
   );

@@ -257,7 +257,7 @@
   display: inline-flex;
   align-items: stretch;
   flex: none;
-  height: 100%;
+  height: var(--titlebar-h);
   margin-left: 4px;
   -webkit-app-region: no-drag;
 }
@@ -267,7 +267,7 @@
   align-items: center;
   justify-content: center;
   width: 46px;
-  height: 100%;
+  height: var(--titlebar-h);
   padding: 0;
   border: none;
   border-radius: 0;

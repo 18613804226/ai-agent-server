@@ -49,8 +49,7 @@ function createWindow(): void {
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#1e1e1e' : '#ffffff',
     title: 'DieTai Editor Desktop',
     ...(icon ? { icon } : {}),
-    // Windows / Linux 隐藏原生标题栏并禁用 titleBarOverlay，
-    // 右上角最小化/最大化/关闭按钮由顶栏内自定义组件绘制，与主题严格同步
+    // Windows / Linux 隐藏原生标题栏，窗口控制按钮由顶栏组件绘制
     ...(process.platform !== 'darwin'
       ? {
           titleBarStyle: 'hidden' as const,
