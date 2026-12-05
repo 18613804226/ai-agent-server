@@ -113,8 +113,18 @@
   border: none;
   border-radius: var(--r-sm);
   background: var(--accent-strong);
-  color: var(--tc-ffffff);
+  color: #fff;
   cursor: pointer;
+}
+
+.modal-actions button.ghost {
+  border: 1px solid var(--border);
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+.modal-actions button.ghost:hover:not(:disabled) {
+  background: var(--bg-hover);
 }
 
 .modal-actions button:disabled {

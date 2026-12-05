@@ -326,11 +326,12 @@
   color: #fff;
 }
 
-/* 这些输入框已经用 border-color 表示聚焦，去掉全局 input:focus-visible 额外叠加的外圈，避免出现「双层边框」 */
+/* 这些输入框已有自定义聚焦态，避免全局 focus-visible 再叠一圈外框 */
 .model-menu-search:focus-visible,
 .db-search-box input:focus-visible,
 .git-commit-input:focus-visible,
-.browser-toolbar input:focus-visible {
+.browser-toolbar input:focus-visible,
+.dialog-input:focus-visible {
   outline: none;
 }
 /* ---------- 全局提示气泡（接管原生 title） ---------- */
