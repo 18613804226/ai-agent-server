@@ -10,12 +10,14 @@ export interface DatabaseSchemaColumn {
   type: string;
   nullable: boolean;
   primaryKey: boolean;
+  foreignKey?: { table: string; column: string };
 }
 
 /** 数据库表结构 */
 export interface DatabaseSchemaTable {
   name: string;
   columns: DatabaseSchemaColumn[];
+  rowCount?: number;
 }
 
 /** 数据库整体结构 */

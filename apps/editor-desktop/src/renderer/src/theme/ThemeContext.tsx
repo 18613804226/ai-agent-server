@@ -8,17 +8,36 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import {
+  SKINS,
+  SYSTEM_SKIN_ID,
+  findSkin,
+  isSkinId,
+  type Skin,
+  type ThemeBase,
+} from './skins';
 
-export type Theme = 'light' | 'dark';
+/** 明暗基调（沿用 data-theme，已有的 light 覆盖规则继续生效） */
+export type Theme = ThemeBase;
 
 interface ThemeContextValue {
+  /** 当前生效的明暗基调 */
   theme: Theme;
+  /** 当前选择的皮肤 id（可能是 'system'） */
+  skinId: string;
+  /** 当前生效的皮肤 */
+  skin: Skin;
+  /** Monaco 主题名 */
+  monacoTheme: string;
+  skins: Skin[];
+  setSkinId: (id: string) => void;
   setTheme: (theme: Theme) => void;
   toggleTheme: () => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 const THEME_KEY = 'editor_theme';
+const SKIN_KEY = 'editor_skin';
 
 function systemTheme(): Theme {
   if (typeof window.matchMedia !== 'function') return 'dark';
@@ -27,14 +46,26 @@ function systemTheme(): Theme {
     : 'dark';
 }
 
-function initialTheme(): Theme {
-  const saved = localStorage.getItem(THEME_KEY);
-  return saved === 'light' || saved === 'dark' ? saved : systemTheme();
+function initialSkinId(): string {
+  const saved = localStorage.getItem(SKIN_KEY);
+  if (isSkinId(saved)) return saved;
+  // 兼容旧版本只存了 light / dark
+  const legacy = localStorage.getItem(THEME_KEY);
+  if (legacy === 'light' || legacy === 'dark') return legacy;
+  return SYSTEM_SKIN_ID;
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setThemeState] = useState<Theme>(initialTheme);
+  const [skinId, setSkinIdState] = useState<string>(initialSkinId);
+  const [sysTheme, setSysTheme] = useState<Theme>(systemTheme);
   const prevTheme = useRef<Theme | null>(null);
+  const appliedVars = useRef<string[]>([]);
+
+  const skin: Skin = useMemo(() => {
+    if (skinId === SYSTEM_SKIN_ID) return findSkin(sysTheme)!;
+    return findSkin(skinId) ?? findSkin('dark')!;
+  }, [skinId, sysTheme]);
+  const theme = skin.base;
 
   // layout effect：在浏览器绘制前把 CSS 变量、color-scheme、原生 IPC 一起落定，
   // 避免「网页先变、标题栏和 Monaco 慢一帧」。切换瞬间还统一禁用过渡。
@@ -48,7 +79,14 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     // 随后同一帧里网页才写入新的 CSS 变量，两者一起在下次绘制中生效
     window.electron?.setTheme?.(theme);
     root.dataset.theme = theme;
+    root.dataset.skin = skin.id;
     root.style.colorScheme = theme;
+
+    for (const key of appliedVars.current) root.style.removeProperty(key);
+    appliedVars.current = Object.keys(skin.vars);
+    for (const [key, value] of Object.entries(skin.vars)) {
+      root.style.setProperty(key, value);
+    }
 
     if (switching) {
       // 强制这一帧应用「禁用过渡」，颜色一次性翻完；下一帧恢复 hover 等动效
@@ -58,37 +96,36 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       });
     }
     prevTheme.current = theme;
-  }, [theme]);
+  }, [theme, skin]);
 
-  // 用户还没手动选过时，跟随系统明暗变化；一旦点过按钮就固定下来
+  // 跟踪系统明暗变化：仅在选择「跟随系统」时才会影响界面
   useEffect(() => {
-    if (localStorage.getItem(THEME_KEY)) return;
     if (typeof window.matchMedia !== 'function') return;
     const query = window.matchMedia('(prefers-color-scheme: light)');
     const onChange = (event: MediaQueryListEvent) => {
-      setThemeState(event.matches ? 'light' : 'dark');
+      setSysTheme(event.matches ? 'light' : 'dark');
     };
     query.addEventListener('change', onChange);
     return () => query.removeEventListener('change', onChange);
   }, []);
 
-  const value = useMemo<ThemeContextValue>(
-    () => ({
+  const value = useMemo<ThemeContextValue>(() => {
+    const setSkinId = (id: string) => {
+      if (!isSkinId(id)) return;
+      setSkinIdState(id);
+      localStorage.setItem(SKIN_KEY, id);
+    };
+    return {
       theme,
-      setTheme: (next) => {
-        setThemeState(next);
-        localStorage.setItem(THEME_KEY, next);
-      },
-      toggleTheme: () => {
-        setThemeState((current) => {
-          const next: Theme = current === 'dark' ? 'light' : 'dark';
-          localStorage.setItem(THEME_KEY, next);
-          return next;
-        });
-      },
-    }),
-    [theme],
-  );
+      skinId,
+      skin,
+      monacoTheme: skin.monacoTheme,
+      skins: SKINS,
+      setSkinId,
+      setTheme: (next) => setSkinId(next),
+      toggleTheme: () => setSkinId(theme === 'dark' ? 'light' : 'dark'),
+    };
+  }, [theme, skinId, skin]);
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }

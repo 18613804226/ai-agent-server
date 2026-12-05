@@ -194,7 +194,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
     /** 流式编辑队列：保证多个 file_edit 串行执行，不互相覆盖 */
     const queueRef = useRef<Promise<void>>(Promise.resolve());
     const [streaming, setStreaming] = useState(false);
-    const { theme } = useTheme();
+    const { monacoTheme } = useTheme();
 
     onChangeRef.current = onChange;
     onAskAIRef.current = onAskAI;
@@ -276,8 +276,8 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
     // 与 ThemeProvider 同在 layout effect 批次里执行，浏览器绘制前完成换肤；
     // 只换配色、不重建编辑器（会丢光标、选区与撤销栈）
     useLayoutEffect(() => {
-      monaco.editor.setTheme(theme === 'light' ? 'vs' : 'vs-dark');
-    }, [theme]);
+      monaco.editor.setTheme(monacoTheme);
+    }, [monacoTheme]);
 
     useEffect(() => {
       if (!host.current) return;
@@ -287,7 +287,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
 
       const editor = monaco.editor.create(host.current, {
         model,
-        theme: theme === 'light' ? 'vs' : 'vs-dark',
+        theme: monacoTheme,
         automaticLayout: true,
         fontFamily:
           "'JetBrains Mono', 'Cascadia Code', 'Fira Code', Consolas, 'Microsoft YaHei UI', monospace",
@@ -295,8 +295,8 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
         lineHeight: 22,
         minimap: { enabled: false },
         scrollbar: {
-          vertical: 'visible',
-          horizontal: 'visible',
+          vertical: 'auto',
+          horizontal: 'auto',
           verticalScrollbarSize: 8,
           horizontalScrollbarSize: 8,
           useShadows: false,

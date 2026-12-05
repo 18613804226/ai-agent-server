@@ -63,7 +63,7 @@ export const GitDiffEditor = forwardRef<GitDiffEditorHandle, GitDiffEditorProps>
     onDirtyChangeRef.current = onDirtyChange;
     diffRef.current = diff;
 
-    const { theme } = useTheme();
+    const { monacoTheme } = useTheme();
     const [dirty, setDirty] = useState(false);
     const [saving, setSaving] = useState(false);
     const [sideBySide, setSideBySide] = useState<boolean>(() => {
@@ -112,8 +112,8 @@ export const GitDiffEditor = forwardRef<GitDiffEditorHandle, GitDiffEditorProps>
     );
 
     useLayoutEffect(() => {
-      monaco.editor.setTheme(theme === 'light' ? 'vs' : 'vs-dark');
-    }, [theme]);
+      monaco.editor.setTheme(monacoTheme);
+    }, [monacoTheme]);
 
     const hasMessage = Boolean(diff.message);
 
@@ -130,7 +130,7 @@ export const GitDiffEditor = forwardRef<GitDiffEditorHandle, GitDiffEditorProps>
       onDirtyChangeRef.current?.(false);
 
       const diffEditor = monaco.editor.createDiffEditor(hostRef.current, {
-        theme: theme === 'light' ? 'vs' : 'vs-dark',
+        theme: monacoTheme,
         automaticLayout: true,
         renderSideBySide: sideBySide,
         originalEditable: false,
@@ -147,6 +147,13 @@ export const GitDiffEditor = forwardRef<GitDiffEditorHandle, GitDiffEditorProps>
         renderWhitespace: 'selection',
         guides: { indentation: true },
         minimap: { enabled: false },
+        scrollbar: {
+          vertical: 'auto',
+          horizontal: 'auto',
+          verticalScrollbarSize: 8,
+          horizontalScrollbarSize: 8,
+          useShadows: false,
+        },
         renderOverviewRuler: true,
         scrollBeyondLastLine: false,
         smoothScrolling: true,

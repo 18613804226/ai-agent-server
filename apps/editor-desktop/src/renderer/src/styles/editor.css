@@ -11,13 +11,14 @@
 .editor-tabbar {
   position: relative;
   z-index: 1;
+  box-sizing: border-box;
   display: flex;
-  align-items: stretch;
+  align-items: center;
   justify-content: space-between;
   min-width: 0;
-  height: 38px;
+  height: var(--panel-h);
   flex: none;
-  padding: 4px 8px;
+  padding: 0 8px;
   background: var(--bg-tabbar);
   border-bottom: 1px solid var(--border);
   color: var(--text-dim);
@@ -53,10 +54,10 @@
   flex: 0 0 auto;
   min-width: 84px;
   max-width: 210px;
-  height: 28px;
+  height: var(--control-h);
   margin: 0;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   box-sizing: border-box;
   background: transparent;
   color: var(--text-dim);
@@ -74,7 +75,7 @@
 
 .editor-tab-item.active {
   z-index: 2;
-  height: 28px;
+  height: var(--control-h);
   border-color: var(--border-strong);
   background: var(--bg);
   color: var(--text-strong);
@@ -480,12 +481,12 @@
 
 .monaco-editor .scrollbar > .slider {
   border-radius: 4px;
-  background: rgba(160, 166, 179, 0.28);
+  background: var(--scrollbar-thumb);
   transition: background-color 0.15s;
 }
 
 .monaco-editor .scrollbar:hover > .slider {
-  background: rgba(190, 197, 211, 0.48);
+  background: var(--scrollbar-thumb-hover);
 }
 
 .monaco-editor .scrollbar.vertical {
@@ -904,6 +905,7 @@
 
 .welcome > * {
   max-width: 860px;
+  margin-inline: auto;
 }
 
 .welcome-demo {
@@ -917,13 +919,13 @@
 }
 
 .welcome h1 {
-  margin: 0 0 10px;
+  margin-block: 0 10px;
   font-size: 24px;
   color: var(--tc-ffffff);
 }
 
 .welcome h2 {
-  margin: 28px 0 10px;
+  margin-block: 28px 10px;
   padding-bottom: 6px;
   font-size: 16px;
   color: var(--tc-ffffff);
@@ -931,38 +933,38 @@
 }
 
 .welcome h3 {
-  margin: 18px 0 8px;
+  margin-block: 18px 8px;
   font-size: 14px;
   color: var(--tc-e6e6e6);
 }
 
 .welcome p {
-  margin: 8px 0;
+  margin-block: 8px;
 }
 
 .welcome ul,
 .welcome ol {
-  margin: 8px 0;
+  margin-block: 8px;
   padding-left: 22px;
 }
 
 .welcome li {
-  margin: 4px 0;
+  margin-block: 4px;
 }
 
 .welcome code {
-  padding: 2px 5px;
-  border-radius: 4px;
+  padding: 1px 5px;
+  border-radius: var(--r-xs);
   background: var(--bg-elevated);
   color: #e6b673;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 0.9em;
 }
 
 .welcome pre {
   padding: 12px 14px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--r-md);
   background: var(--surface);
   overflow: auto;
 }
@@ -974,29 +976,44 @@
 }
 
 .welcome blockquote {
-  margin: 12px 0;
+  margin-block: 12px;
   padding: 8px 14px;
   border-left: 3px solid var(--accent);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
   background: var(--tb-1a1a1a);
   color: var(--text-dim);
 }
 
 .welcome table {
   width: 100%;
-  margin: 12px 0;
-  border-collapse: collapse;
+  margin-block: 12px;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  overflow: hidden;
   font-size: 12.5px;
 }
 
 .welcome th,
 .welcome td {
-  padding: 6px 10px;
-  border: 1px solid var(--border);
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--border);
   text-align: left;
 }
 
+.welcome tr:last-child td {
+  border-bottom: 0;
+}
+
+.welcome th:last-child,
+.welcome td:last-child {
+  border-right: 0;
+}
+
 .welcome th {
-  background: var(--bg-elevated);
+  background: var(--table-head-bg);
   color: var(--tc-dddddd);
 }
 
@@ -1005,7 +1022,7 @@
 }
 
 .welcome hr {
-  margin: 20px 0;
+  margin-block: 20px;
   border: none;
   border-top: 1px solid var(--border);
 }

@@ -158,22 +158,54 @@ class SqliteDriver implements Driver {
       .all() as Array<{ name: string }>;
     return {
       tables: tables.map((t) => {
+        const quoted = quoteIdent(t.name);
         const cols = this.db
-          .prepare(`PRAGMA table_info(${quoteIdent(t.name)})`)
+          .prepare(`PRAGMA table_info(${quoted})`)
           .all() as Array<{
           name: string;
           type: string;
           notnull: number;
           pk: number;
         }>;
+        const fkMap = new Map<string, { table: string; column: string }>();
+        try {
+          const fks = this.db
+            .prepare(`PRAGMA foreign_key_list(${quoted})`)
+            .all() as Array<{ from: string; table: string; to: string }>;
+          for (const fk of fks) {
+            if (fk.from && fk.table && !fkMap.has(fk.from)) {
+              fkMap.set(fk.from, { table: fk.table, column: fk.to || '' });
+            }
+          }
+        } catch {
+          /* 部分视图或虚拟表可能不支持 foreign_key_list */
+        }
+        let rowCount: number | undefined;
+        try {
+          const cntRow = this.db
+            .prepare(`SELECT COUNT(*) AS cnt FROM ${quoted}`)
+            .get() as { cnt?: number | bigint } | undefined;
+          if (cntRow && cntRow.cnt !== undefined && cntRow.cnt !== null) {
+            rowCount = Number(cntRow.cnt);
+          }
+        } catch {
+          /* 忽略计数失败 */
+        }
         return {
           name: t.name,
-          columns: cols.map((c) => ({
-            name: c.name,
-            type: c.type || 'TEXT',
-            nullable: !c.notnull,
-            primaryKey: Boolean(c.pk),
-          })),
+          ...(typeof rowCount === 'number' && Number.isFinite(rowCount)
+            ? { rowCount }
+            : {}),
+          columns: cols.map((c) => {
+            const foreignKey = fkMap.get(c.name);
+            return {
+              name: c.name,
+              type: c.type || 'TEXT',
+              nullable: !c.notnull,
+              primaryKey: Boolean(c.pk),
+              ...(foreignKey ? { foreignKey } : {}),
+            };
+          }),
         };
       }),
     };
@@ -229,9 +261,17 @@ class PostgresDriver implements Driver {
   }
 
   async schema(): Promise<DatabaseSchema> {
-    const tables = await this.pool.query<{ name: string }>(
-      `SELECT table_name AS name FROM information_schema.tables
-       WHERE table_schema = 'public' ORDER BY table_name`,
+    const tables = await this.pool.query<{
+      name: string;
+      row_count: string | number | null;
+    }>(
+      `SELECT t.table_name AS name,
+              CASE WHEN c.reltuples >= 0 THEN c.reltuples::bigint ELSE NULL END AS row_count
+       FROM information_schema.tables t
+       LEFT JOIN pg_class c ON c.relname = t.table_name
+       LEFT JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = t.table_schema
+       WHERE t.table_schema = 'public' AND t.table_type = 'BASE TABLE'
+       ORDER BY t.table_name`,
     );
     const result: DatabaseSchema = { tables: [] };
     for (const t of tables.rows) {
@@ -257,14 +297,54 @@ class PostgresDriver implements Driver {
         [t.name],
       );
       const pkSet = new Set(pk.rows.map((r) => r.name));
+      const fkMap = new Map<string, { table: string; column: string }>();
+      try {
+        const fks = await this.pool.query<{
+          col: string;
+          ref_table: string;
+          ref_col: string;
+        }>(
+          `SELECT kcu.column_name AS col,
+                  ccu.table_name AS ref_table,
+                  ccu.column_name AS ref_col
+           FROM information_schema.table_constraints tc
+           JOIN information_schema.key_column_usage kcu
+             ON tc.constraint_name = kcu.constraint_name
+            AND tc.table_schema = kcu.table_schema
+           JOIN information_schema.constraint_column_usage ccu
+             ON ccu.constraint_name = tc.constraint_name
+            AND ccu.table_schema = tc.table_schema
+           WHERE tc.constraint_type = 'FOREIGN KEY'
+             AND tc.table_schema = 'public' AND tc.table_name = $1`,
+          [t.name],
+        );
+        for (const fk of fks.rows) {
+          if (fk.col && fk.ref_table && !fkMap.has(fk.col)) {
+            fkMap.set(fk.col, { table: fk.ref_table, column: fk.ref_col || '' });
+          }
+        }
+      } catch {
+        /* 忽略外键元数据查询失败 */
+      }
+      const parsedCount =
+        t.row_count !== null && t.row_count !== undefined
+          ? Number(t.row_count)
+          : undefined;
       result.tables.push({
         name: t.name,
-        columns: cols.rows.map((c) => ({
-          name: c.name,
-          type: c.type,
-          nullable: c.nullable === 'YES',
-          primaryKey: pkSet.has(c.name),
-        })),
+        ...(typeof parsedCount === 'number' && Number.isFinite(parsedCount)
+          ? { rowCount: parsedCount }
+          : {}),
+        columns: cols.rows.map((c) => {
+          const foreignKey = fkMap.get(c.name);
+          return {
+            name: c.name,
+            type: c.type,
+            nullable: c.nullable === 'YES',
+            primaryKey: pkSet.has(c.name),
+            ...(foreignKey ? { foreignKey } : {}),
+          };
+        }),
       });
     }
     return result;
@@ -329,9 +409,12 @@ class MysqlDriver implements Driver {
 
   async schema(): Promise<DatabaseSchema> {
     const [tables] = (await this.pool.query(
-      `SELECT table_name AS name FROM information_schema.tables
+      `SELECT table_name AS name, table_rows AS rowCount FROM information_schema.tables
        WHERE table_schema = DATABASE() ORDER BY table_name`,
-    )) as unknown as Array<{ name: string }>[];
+    )) as unknown as Array<{
+      name: string;
+      rowCount?: number | string | null;
+    }>[];
     const result: DatabaseSchema = { tables: [] };
     for (const t of tables) {
       const [cols] = (await this.pool.query(
@@ -347,14 +430,48 @@ class MysqlDriver implements Driver {
         nullable: string;
         key: string;
       }>[];
+      const fkMap = new Map<string, { table: string; column: string }>();
+      try {
+        const [fks] = (await this.pool.query(
+          `SELECT column_name AS col,
+                  referenced_table_name AS refTable,
+                  referenced_column_name AS refCol
+           FROM information_schema.key_column_usage
+           WHERE table_schema = DATABASE() AND table_name = ?
+             AND referenced_table_name IS NOT NULL`,
+          [t.name],
+        )) as unknown as Array<{
+          col: string;
+          refTable: string;
+          refCol: string;
+        }>[];
+        for (const fk of fks) {
+          if (fk.col && fk.refTable && !fkMap.has(fk.col)) {
+            fkMap.set(fk.col, { table: fk.refTable, column: fk.refCol || '' });
+          }
+        }
+      } catch {
+        /* 忽略外键元数据查询失败 */
+      }
+      const parsedCount =
+        t.rowCount !== null && t.rowCount !== undefined
+          ? Number(t.rowCount)
+          : undefined;
       result.tables.push({
         name: t.name,
-        columns: cols.map((c) => ({
-          name: c.name,
-          type: c.type,
-          nullable: c.nullable === 'YES',
-          primaryKey: c.key === 'PRI',
-        })),
+        ...(typeof parsedCount === 'number' && Number.isFinite(parsedCount)
+          ? { rowCount: parsedCount }
+          : {}),
+        columns: cols.map((c) => {
+          const foreignKey = fkMap.get(c.name);
+          return {
+            name: c.name,
+            type: c.type,
+            nullable: c.nullable === 'YES',
+            primaryKey: c.key === 'PRI',
+            ...(foreignKey ? { foreignKey } : {}),
+          };
+        }),
       });
     }
     return result;
@@ -520,6 +637,13 @@ export class DatabaseManager {
     const index = connections.findIndex((c) => c.id === input.id);
     const old = index >= 0 ? connections[index] : undefined;
     const toSave: DatabaseConnection = { ...input };
+    if (
+      toSave.id === DEMO_DB_ID &&
+      toSave.driver === 'sqlite' &&
+      !toSave.filename?.trim()
+    ) {
+      toSave.filename = demoPath();
+    }
     const plain = input.password;
     if (plain) toSave.passwordEnc = encryptSecret(plain);
     delete (toSave as { password?: string }).password;
@@ -529,7 +653,10 @@ export class DatabaseManager {
     else connections.push(toSave);
     const activeId = cfg.activeId || toSave.id;
     saveDatabaseConfig({ connections, activeId });
-    if (activeId === toSave.id) this.reset();
+    if (activeId === toSave.id) {
+      this.reset();
+      this.notifyChanged();
+    }
     return this.listConfig();
   }
 
@@ -540,6 +667,7 @@ export class DatabaseManager {
       cfg.activeId === id ? connections[0]?.id ?? '' : cfg.activeId;
     saveDatabaseConfig({ connections, activeId });
     this.reset();
+    this.notifyChanged();
     return this.listConfig();
   }
 
@@ -547,6 +675,7 @@ export class DatabaseManager {
     const cfg = loadDatabaseConfig();
     saveDatabaseConfig({ ...cfg, activeId: id });
     this.reset();
+    this.notifyChanged();
     return this.listConfig();
   }
 
@@ -625,14 +754,29 @@ export class DatabaseManager {
     return result;
   }
 
-  /** 清空并重建演示数据（仅默认演示连接 + 默认路径 + SQLite） */
+  /** 清空并重建演示数据（必要时自动恢复默认演示连接并切换为活动连接） */
   async resetDemo(): Promise<void> {
+    const targetPath = demoPath();
+    const cfg = loadDatabaseConfig();
+    const demoConn: DatabaseConnection = {
+      id: DEMO_DB_ID,
+      name: '演示数据库 (SQLite)',
+      driver: 'sqlite',
+      filename: targetPath,
+    };
+    const connections = [...cfg.connections];
+    const index = connections.findIndex((c) => c.id === DEMO_DB_ID);
+    if (index >= 0) connections[index] = demoConn;
+    else connections.unshift(demoConn);
+    saveDatabaseConfig({ connections, activeId: DEMO_DB_ID });
+    this.reset();
+
     const conn = this.activeConnection();
-    if (!conn) throw new Error('未配置数据库连接');
     if (
+      !conn ||
       conn.id !== DEMO_DB_ID ||
       conn.driver !== 'sqlite' ||
-      conn.filename !== demoPath()
+      conn.filename !== targetPath
     ) {
       throw new Error('只能重置默认演示连接（演示数据库 SQLite）');
     }
@@ -643,6 +787,7 @@ export class DatabaseManager {
     }
     await seedDemoDatabase(driver);
     this.reset();
+    this.notifyChanged();
   }
 
   private async ensureDriver(): Promise<Driver> {

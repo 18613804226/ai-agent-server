@@ -32,11 +32,14 @@
   position: sticky;
   top: 0;
   z-index: 2;
+  box-sizing: border-box;
+  flex: none;
+  height: var(--panel-h);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 10px 8px 12px;
+  padding: 0 10px 0 12px;
   background: var(--bg-side);
   border-bottom: 1px solid var(--border);
 }
@@ -49,7 +52,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text);
 }
@@ -72,8 +75,8 @@
 }
 
 .sidebar-root-actions .icon-btn {
-  width: 28px;
-  height: 28px;
+  width: var(--control-h);
+  height: var(--control-h);
   padding: 0;
 }
 
@@ -166,7 +169,7 @@
   z-index: 120;
   min-width: 160px;
   padding: 4px;
-  border: 1px solid #424651;
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
   background: var(--tb-242730);
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
@@ -256,7 +259,7 @@
 .tree {
   list-style: none;
   margin: 0;
-  padding: 4px 0;
+  padding: 4px 6px;
 }
 
 .tree-row {
@@ -264,10 +267,10 @@
   align-items: center;
   gap: 6px;
   width: 100%;
-  height: 28px;
+  height: var(--control-h);
   padding-right: 10px;
   border: none;
-  border-left: 2px solid transparent;
+  border-radius: var(--r-xs);
   background: transparent;
   color: var(--tc-cfcfcf);
   cursor: pointer;
@@ -282,7 +285,6 @@
 .tree-row.active {
   background: var(--accent-soft);
   color: var(--tc-ffffff);
-  border-left-color: var(--accent);
 }
 
 .tree-row.dir {

@@ -19,6 +19,13 @@
   --font-ui: PingFang SC, 'Microsoft Yahei', '微软雅黑', Arial, sans-serif;
   --font-mono: 'Cascadia Code', 'JetBrains Mono', 'Fira Code', Consolas,
     'Courier New', monospace;
+  --titlebar-h: 36px;
+  --panel-h: 40px;
+  --control-h: 28px;
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
 
   /* 历史硬编码色的语义别名。暗色取值与原字面量一致，亮色在下面统一覆盖，
      这样 4000 行样式里散落的字面量不用逐条改，暗色也不会有视觉回归。 */
@@ -259,18 +266,25 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(145, 153, 169, 0.3);
+  background-color: transparent;
   border-radius: 8px;
   border: 2px solid transparent;
   background-clip: padding-box;
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(175, 184, 201, 0.52);
+.sb-hover::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
   background-clip: padding-box;
 }
 
-::-webkit-scrollbar-track {
+.sb-hover::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:active {
+  background-color: var(--scrollbar-thumb-hover);
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
   background: transparent;
 }
 

@@ -6,6 +6,7 @@ import type {
 } from '../mode/types';
 import { ProviderModal } from './ProviderModal';
 import { DatabaseSettings } from './DatabaseSettings';
+import { AppearanceSettings } from './AppearanceSettings';
 import { McpSettings } from './McpSettings';
 import { DEFAULT_MODEL_ID } from '../../../shared/providers';
 import './SettingsModal.css';
@@ -127,6 +128,7 @@ export function SettingsModal({
           </button>
         </div>
         <div className="modal-body">
+          <AppearanceSettings />
           <section className="settings-section">
             <div className="section-head">
               <h4>提供商</h4>

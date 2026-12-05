@@ -12,7 +12,7 @@ import {
   type CodeEditorHandle,
   type EditorStatusInfo,
 } from './CodeEditor';
-import { DatabasePanel } from './DatabasePanel';
+import { DatabasePanel, type DatabaseStatusInfo } from './DatabasePanel';
 import { DiffView } from './DiffView';
 import { GitDiffEditor, type GitDiffEditorHandle } from './GitDiffEditor';
 import { Terminal } from './Terminal';
@@ -213,6 +213,7 @@ export function EditorPane({
   const [editorStatus, setEditorStatus] = useState<EditorStatusInfo | null>(
     null,
   );
+  const [dbStatus, setDbStatus] = useState<DatabaseStatusInfo | null>(null);
   const tabsRef = useRef<HTMLDivElement>(null);
   const activeTab = editorTabs.find((tab) => tab.path === activeFile);
 
@@ -591,7 +592,7 @@ export function EditorPane({
       </div>
       <div className="editor-content">
         {databaseOpen && databaseTabActive ? (
-          <DatabasePanel />
+          <DatabasePanel onStatusChange={setDbStatus} />
         ) : browserUrl && browserTabActive ? (
           <BrowserPanel
             initialUrl={browserUrl}
@@ -781,6 +782,35 @@ export function EditorPane({
                 {languageDisplayName(languageFor(activeGitDiff.path))}
               </span>
               <span className="editor-statusbar-item">Git Diff</span>
+            </>
+          ) : databaseTabActive && dbStatus ? (
+            <>
+              {dbStatus.copyNotice ? (
+                <span className="editor-statusbar-item db-status-notice">
+                  {dbStatus.copyNotice}
+                </span>
+              ) : null}
+              <span className="editor-statusbar-item">{dbStatus.summary}</span>
+              {dbStatus.hasRows ? (
+                <>
+                  <button
+                    type="button"
+                    className="editor-statusbar-btn"
+                    onClick={() => dbStatus.onCopyTable?.()}
+                    title="复制当前结果表（制表符分隔，可直接粘贴到表格）"
+                  >
+                    复制
+                  </button>
+                  <button
+                    type="button"
+                    className="editor-statusbar-btn"
+                    onClick={() => dbStatus.onExportCsv?.()}
+                    title="导出当前结果表为 CSV 文件"
+                  >
+                    导出 CSV
+                  </button>
+                </>
+              ) : null}
             </>
           ) : null}
         </div>

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { cleanIpcError } from '../errors';
 import type {
   DatabaseConfig,
   DatabaseConnectionInput,
@@ -51,12 +52,59 @@ function ConnectionForm({
   onCancel: () => void;
 }) {
   const [draft, setDraft] = useState<DatabaseConnectionInput>(value);
+  const [formError, setFormError] = useState('');
   const set = <K extends keyof DatabaseConnectionInput>(
     key: K,
     v: DatabaseConnectionInput[K],
-  ) => setDraft((d) => ({ ...d, [key]: v }));
+  ) => {
+    setFormError('');
+    setDraft((d) => ({ ...d, [key]: v }));
+  };
 
   const isSqlite = draft.driver === 'sqlite';
+
+  const validate = (requireName: boolean): DatabaseConnectionInput | null => {
+    if (requireName && !draft.name.trim()) {
+      setFormError('请填写连接名称');
+      return null;
+    }
+    if (draft.driver === 'sqlite') {
+      if (!draft.filename?.trim()) {
+        setFormError('请填写 SQLite 文件路径（如需内存库请明确填写 :memory:）');
+        return null;
+      }
+      return {
+        ...draft,
+        name: draft.name.trim(),
+        filename: draft.filename.trim(),
+      };
+    }
+    if (!draft.host?.trim()) {
+      setFormError('请填写主机地址');
+      return null;
+    }
+    if (!draft.database?.trim()) {
+      setFormError('请填写数据库名');
+      return null;
+    }
+    return {
+      ...draft,
+      name: draft.name.trim(),
+      host: draft.host.trim(),
+      database: draft.database.trim(),
+      user: draft.user?.trim(),
+    };
+  };
+
+  const handleSave = () => {
+    const valid = validate(true);
+    if (valid) onSave(valid);
+  };
+
+  const handleTest = () => {
+    const valid = validate(false);
+    if (valid) onTest(valid);
+  };
 
   return (
     <div className="db-form">
@@ -142,11 +190,13 @@ function ConnectionForm({
         </>
       )}
 
+      {formError ? <div className="db-error">{formError}</div> : null}
+
       <div className="db-form-actions">
         <button
           type="button"
           disabled={busy}
-          onClick={() => onSave(draft)}
+          onClick={handleSave}
         >
           保存
         </button>
@@ -154,7 +204,7 @@ function ConnectionForm({
           type="button"
           className="ghost"
           disabled={busy}
-          onClick={() => onTest(draft)}
+          onClick={handleTest}
         >
           测试连接
         </button>
@@ -195,8 +245,8 @@ export function DatabaseSettings() {
   const reload = async () => {
     try {
       setConfig(await window.electron.database.list());
-    } catch (e: any) {
-      setMessage(e?.message || String(e));
+    } catch (e) {
+      setMessage(cleanIpcError(e).message);
     }
   };
 
@@ -216,8 +266,8 @@ export function DatabaseSettings() {
       setMessage('已保存');
       // 新加的连接在列表末尾：等列表渲染后滚到它
       if (isNew) setScrollToId(toSave.id);
-    } catch (e: any) {
-      setMessage(e?.message || String(e));
+    } catch (e) {
+      setMessage(cleanIpcError(e).message);
     } finally {
       setBusy(false);
     }
@@ -229,8 +279,8 @@ export function DatabaseSettings() {
     try {
       const res = await window.electron.database.test(conn);
       setMessage(res.message);
-    } catch (e: any) {
-      setMessage(e?.message || String(e));
+    } catch (e) {
+      setMessage(cleanIpcError(e).message);
     } finally {
       setBusy(false);
     }
@@ -240,8 +290,8 @@ export function DatabaseSettings() {
     setBusy(true);
     try {
       setConfig(await window.electron.database.delete(id));
-    } catch (e: any) {
-      setMessage(e?.message || String(e));
+    } catch (e) {
+      setMessage(cleanIpcError(e).message);
     } finally {
       setBusy(false);
     }
@@ -251,8 +301,27 @@ export function DatabaseSettings() {
     setBusy(true);
     try {
       setConfig(await window.electron.database.setActive(id));
-    } catch (e: any) {
-      setMessage(e?.message || String(e));
+    } catch (e) {
+      setMessage(cleanIpcError(e).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const restoreDemo = async () => {
+    setBusy(true);
+    setMessage('');
+    try {
+      await window.electron.database.save({
+        id: DEMO_DB_ID,
+        name: '演示数据库 (SQLite)',
+        driver: 'sqlite',
+        filename: '',
+      });
+      setConfig(await window.electron.database.setActive(DEMO_DB_ID));
+      setMessage('已恢复并切换到演示数据库');
+    } catch (e) {
+      setMessage(cleanIpcError(e).message);
     } finally {
       setBusy(false);
     }
@@ -263,13 +332,16 @@ export function DatabaseSettings() {
     setMessage('');
     try {
       await window.electron.database.resetDemo();
+      setConfig(await window.electron.database.list());
       setMessage('已重置演示数据');
-    } catch (e: any) {
-      setMessage(e?.message || String(e));
+    } catch (e) {
+      setMessage(cleanIpcError(e).message);
     } finally {
       setBusy(false);
     }
   };
+
+  const hasDemo = config.connections.some((c) => c.id === DEMO_DB_ID);
 
   return (
     <section className="settings-section">
@@ -304,7 +376,7 @@ export function DatabaseSettings() {
                     onChange={() => void activate(c.id)}
                     title="设为活动连接"
                   />
-                  <span>{c.name}</span>{' '}
+                  <span>{c.name.trim() || '未命名连接'}</span>{' '}
                   <span className="muted small">{c.driver}</span>
                 </div>
                 <div className="muted small">{connectionLabel(c)}</div>
@@ -347,16 +419,26 @@ export function DatabaseSettings() {
 
       {message ? <div className="hint">{message}</div> : null}
 
-      {config.connections.find((c) => c.id === config.activeId)?.id ===
-      DEMO_DB_ID ? (
+      {!hasDemo || config.activeId === DEMO_DB_ID ? (
         <div className="db-form-actions">
-          <button
-            className="ghost small"
-            disabled={busy}
-            onClick={() => void resetDemo()}
-          >
-            重置演示数据
-          </button>
+          {!hasDemo ? (
+            <button
+              className="ghost small"
+              disabled={busy}
+              onClick={() => void restoreDemo()}
+            >
+              恢复演示数据库
+            </button>
+          ) : null}
+          {config.activeId === DEMO_DB_ID ? (
+            <button
+              className="ghost small"
+              disabled={busy}
+              onClick={() => void resetDemo()}
+            >
+              重置演示数据
+            </button>
+          ) : null}
         </div>
       ) : null}
 

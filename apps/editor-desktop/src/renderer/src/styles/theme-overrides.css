@@ -12,12 +12,6 @@
 /* ---------- theme tokens：把散落的历史硬编码收口到变量 ----------
    放在文件末尾，用与前面相同的选择器优先级覆盖字面量。暗色变量值与原值一致，
    默认外观零变化；切到 light 时只需换 :root[data-theme='light'] 的变量值。 */
-::-webkit-scrollbar-thumb {
-  background: var(--scrollbar-thumb);
-}
-::-webkit-scrollbar-thumb:hover {
-  background: var(--scrollbar-thumb-hover);
-}
 ::selection {
   color: var(--text-strong);
   background: var(--selection-bg);
@@ -112,22 +106,6 @@
   background: rgba(220, 38, 38, 0.1);
   border-color: rgba(220, 38, 38, 0.28);
   color: #b91c1c;
-}
-
-/* 顶栏主题切换纯图标按钮 */
-.theme-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border-radius: 7px;
-  flex: none;
-}
-
-.theme-toggle svg {
-  flex: none;
 }
 
 /* ---------- light theme：补齐仍写死颜色的历史规则 ----------
@@ -233,8 +211,21 @@
 :root[data-theme='light'] .diff-line.del,
 :root[data-theme='light'] .modal-error,
 :root[data-theme='light'] .db-error,
+:root[data-theme='light'] .db-error-bar,
 :root[data-theme='light'] .context-menu button.danger:hover {
   color: #b4232f;
+}
+:root[data-theme='light'] .db-col-fk {
+  background: rgba(217, 119, 6, 0.12);
+  color: #b45309;
+}
+:root[data-theme='light'] .db-mode-toggle.writable {
+  border-color: rgba(217, 119, 6, 0.45);
+  background: rgba(245, 158, 11, 0.12);
+  color: #b45309;
+}
+:root[data-theme='light'] .db-grid tbody tr:hover td {
+  background: #f5f9ff;
 }
 :root[data-theme='light'] .diff-row.add,
 :root[data-theme='light'] .diff-line.add {
@@ -333,4 +324,41 @@
 :root[data-theme='light'] .git-branch-create button,
 :root[data-theme='light'] .tree-empty-btn {
   color: #fff;
+}
+
+/* 这些输入框已经用 border-color 表示聚焦，去掉全局 input:focus-visible 额外叠加的外圈，避免出现「双层边框」 */
+.model-menu-search:focus-visible,
+.db-search-box input:focus-visible,
+.git-commit-input:focus-visible,
+.browser-toolbar input:focus-visible {
+  outline: none;
+}
+/* ---------- 全局提示气泡（接管原生 title） ---------- */
+.app-tooltip {
+  position: fixed;
+  z-index: 9999;
+  max-width: 320px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--bg-modal);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  box-shadow: 0 6px 18px var(--shadow);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(2px);
+  transition: opacity 0.12s ease, transform 0.12s ease;
+}
+
+.app-tooltip[data-side='top'] {
+  transform: translateY(-2px);
+}
+
+.app-tooltip.visible {
+  opacity: 1;
+  transform: translateY(0);
 }

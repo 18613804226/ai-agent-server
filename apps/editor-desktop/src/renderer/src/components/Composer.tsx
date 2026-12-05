@@ -206,7 +206,7 @@ export function Composer({
           ref={inputRef}
           className="composer-input"
           value={input}
-          placeholder="向 AI 发消息，@ 引用文件…（Enter 发送，Shift+Enter 换行）"
+          placeholder="向 AI 发消息，@ 引用文件"
           onChange={handleInputChange}
           onBlur={() => {
             // 失焦时关闭 @ 文件选择（延迟，避免点击选项时提前关闭）
@@ -358,7 +358,7 @@ export function Composer({
             ) : (
               <button
                 className="send-btn"
-                title="发送 (Enter)"
+                title="发送 (Enter 发送，Shift+Enter 换行)"
                 onClick={onSend}
                 disabled={!input.trim() && images.length === 0}
               >

@@ -165,39 +165,41 @@ export function ChatPanel({
 
   return (
     <section className="chat">
-      <div className="chat-header">AI 助手</div>
-      <div className="session-tabs">
-        {sessions.map((s) => (
-          <div
-            key={s.id}
-            className={`session-tab${s.id === activeId ? ' active' : ''}`}
+      <div className="chat-header">
+        <span className="chat-header-title">AI 助手</span>
+        <div className="session-tabs">
+          {sessions.map((s) => (
+            <div
+              key={s.id}
+              className={`session-tab${s.id === activeId ? ' active' : ''}`}
+            >
+              <button
+                type="button"
+                className="session-tab-label"
+                title={s.title}
+                onClick={() => onSelectSession(s.id)}
+              >
+                {s.title}
+              </button>
+              <button
+                type="button"
+                className="session-tab-close"
+                title="删除任务"
+                onClick={() => onDeleteSession(s.id)}
+              >
+                ×
+              </button>
+            </div>
+          ))}
+          <button
+            type="button"
+            className="session-tab-new"
+            title="新建任务"
+            onClick={onCreateSession}
           >
-            <button
-              type="button"
-              className="session-tab-label"
-              title={s.title}
-              onClick={() => onSelectSession(s.id)}
-            >
-              {s.title}
-            </button>
-            <button
-              type="button"
-              className="session-tab-close"
-              title="删除任务"
-              onClick={() => onDeleteSession(s.id)}
-            >
-              ×
-            </button>
-          </div>
-        ))}
-        <button
-          type="button"
-          className="session-tab-new"
-          title="新建任务"
-          onClick={onCreateSession}
-        >
-          +
-        </button>
+            +
+          </button>
+        </div>
       </div>
       <div className="chat-body" ref={chatRef} onScroll={onScroll}>
         {todos.length ? <TodoPanel todos={todos} /> : null}

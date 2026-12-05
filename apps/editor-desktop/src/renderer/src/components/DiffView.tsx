@@ -73,7 +73,7 @@ export function DiffView({
   const origModelRef = useRef<monaco.editor.ITextModel | null>(null);
   const modModelRef = useRef<monaco.editor.ITextModel | null>(null);
 
-  const { theme } = useTheme();
+  const { monacoTheme } = useTheme();
   const [sideBySide, setSideBySide] = useState<boolean>(
     () => localStorage.getItem(AI_DIFF_SIDE_BY_SIDE_KEY) === 'true',
   );
@@ -114,8 +114,8 @@ export function DiffView({
   };
 
   useLayoutEffect(() => {
-    monaco.editor.setTheme(theme === 'light' ? 'vs' : 'vs-dark');
-  }, [theme]);
+    monaco.editor.setTheme(monacoTheme);
+  }, [monacoTheme]);
 
   // 键盘快捷键：Alt+↑/↓ 切换文件，F7 / Shift+F7 跳转差异
   useEffect(() => {
@@ -160,10 +160,17 @@ export function DiffView({
 
       const editor = monaco.editor.create(hostRef.current, {
         model,
-        theme: theme === 'light' ? 'vs' : 'vs-dark',
+        theme: monacoTheme,
         readOnly: true,
         automaticLayout: true,
         minimap: { enabled: false },
+        scrollbar: {
+          vertical: 'auto',
+          horizontal: 'auto',
+          verticalScrollbarSize: 8,
+          horizontalScrollbarSize: 8,
+          useShadows: false,
+        },
         fontFamily: commonFont,
         fontSize: 13,
         lineHeight: 20,
@@ -195,7 +202,7 @@ export function DiffView({
     modModelRef.current = modifiedModel;
 
     const diffEditor = monaco.editor.createDiffEditor(hostRef.current, {
-      theme: theme === 'light' ? 'vs' : 'vs-dark',
+      theme: monacoTheme,
       readOnly: true,
       originalEditable: false,
       automaticLayout: true,
@@ -206,6 +213,13 @@ export function DiffView({
       },
       wordWrap: wordWrap ? 'on' : 'off',
       minimap: { enabled: false },
+      scrollbar: {
+        vertical: 'auto',
+        horizontal: 'auto',
+        verticalScrollbarSize: 8,
+        horizontalScrollbarSize: 8,
+        useShadows: false,
+      },
       renderOverviewRuler: true,
       fontFamily: commonFont,
       fontSize: 13,

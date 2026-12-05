@@ -410,30 +410,51 @@
 }
 
 .chat-header {
-  padding: 13px 16px;
-  font-weight: 600;
+  box-sizing: border-box;
+  flex: none;
+  height: var(--panel-h);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 0 12px;
   border-bottom: 1px solid var(--border);
   color: var(--text);
-  background: var(--tb-24262d);
+  background: var(--bg-side);
 }
 
-/* 聊天任务标签栏 */
+.chat-header-title {
+  flex: none;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* 聊天任务标签栏（与头部同一行，超长时横向滚动不换行） */
 .session-tabs {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--border);
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border-bottom: none;
   overflow-x: auto;
-  flex: none;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.session-tabs::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 .session-tab {
   display: inline-flex;
   align-items: center;
   flex: none;
-  height: 24px;
-  border-radius: 6px;
+  height: var(--control-h);
+  border-radius: var(--r-sm);
   background: var(--surface);
   border: 1px solid var(--border);
 }
@@ -474,10 +495,13 @@
 
 .session-tab-new {
   flex: none;
-  width: 24px;
-  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-h);
+  height: var(--control-h);
   border: 1px dashed var(--border);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--text-dim);
   cursor: pointer;
@@ -506,15 +530,20 @@
 .msg {
   position: relative;
   max-width: 100%;
-  padding: 11px 13px;
+  padding: 10px 12px;
   border: 1px solid rgba(255, 255, 255, 0.045);
-  border-radius: 12px;
+  border-radius: var(--r-md);
   background: var(--bg-elevated);
   line-height: 1.7;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
 }
 
 .msg-user {
+  max-width: 85%;
+  min-width: 0;
+  margin-left: auto;
+  padding: 8px 12px;
+  border-radius: var(--r-md) var(--r-md) var(--r-xs) var(--r-md);
   background: var(--tb-243b5c);
   border-color: rgba(117, 167, 255, 0.16);
   align-self: flex-end;
@@ -551,8 +580,9 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-top: 6px;
-  padding-top: 4px;
+  margin-top: 8px;
+  padding-top: 8px;
+  font-size: 11.5px;
   border-top: 1px solid var(--border, rgba(255, 255, 255, 0.08));
   /* 统计文字单独降透明度，别把右侧的复制按钮一起压淡 */
   opacity: 1;
@@ -693,12 +723,12 @@
 }
 
 .markdown code {
-  padding: 1px 4px;
+  padding: 1px 5px;
   margin: 0 1px;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: rgba(255, 255, 255, 0.08);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 0.9em;
 }
 
 .md-file-chip {
@@ -710,7 +740,7 @@
   padding: 0 6px;
   margin: 0 2px;
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: var(--r-xs);
   background: var(--bg-subtle);
   color: var(--text);
   font-family: var(--font-mono);
@@ -857,12 +887,13 @@
 }
 
 .message-changes-save {
-  padding: 2px 8px;
+  height: var(--control-h);
+  padding: 0 10px;
   border: 1px solid var(--accent);
-  border-radius: 4px;
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--accent);
-  font-size: 11px;
+  font-size: 11.5px;
   cursor: pointer;
 }
 
@@ -871,12 +902,13 @@
 }
 
 .message-changes-revert {
-  padding: 2px 8px;
+  height: var(--control-h);
+  padding: 0 10px;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--text-dim);
-  font-size: 11px;
+  font-size: 11.5px;
   cursor: pointer;
 }
 
@@ -900,7 +932,7 @@
   gap: 8px;
   padding: 5px 8px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: transparent;
   cursor: pointer;
   transition: background 0.12s, border-color 0.12s;
@@ -965,19 +997,18 @@
 /* 统计行右侧的复制按钮：四项统计到齐后默认可见 */
 .message-copy {
   flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
+  display: grid;
+  place-items: center;
+  width: var(--control-h);
+  height: var(--control-h);
   padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--tb-1b1d23);
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: transparent;
   color: var(--text-dim);
   cursor: pointer;
   opacity: 0.8;
-  transition: opacity 0.15s, color 0.15s, border-color 0.15s;
+  transition: opacity 0.15s, color 0.15s, background 0.15s, border-color 0.15s;
 }
 
 .msg:hover .message-copy {
@@ -1113,8 +1144,8 @@
 
 .composer {
   padding: 11px 12px 9px;
-  border: 1px solid #414550;
-  border-radius: 14px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-lg);
   background: var(--tb-1b1d23);
   transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
 }
@@ -1215,7 +1246,7 @@
   max-height: 240px;
   overflow: auto;
   padding: 6px;
-  border: 1px solid #424651;
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
   background: var(--tb-242730);
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
@@ -1284,7 +1315,7 @@
   flex: 1 1 0;
   flex-wrap: nowrap;
   min-width: 0;
-  gap: 5px;
+  gap: 6px;
 }
 
 .composer-right {
@@ -1293,13 +1324,13 @@
 }
 
 .icon-btn {
-  width: 28px;
-  height: 28px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  width: var(--control-h);
+  height: var(--control-h);
+  display: grid;
+  place-items: center;
+  padding: 0;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--tc-c4c4c4);
   cursor: pointer;
@@ -1317,10 +1348,10 @@
   align-items: center;
   gap: 5px;
   flex: none;
-  height: 26px;
+  height: var(--control-h);
   padding: 0 9px;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   background: var(--bg-hover);
   font-size: 11.5px;
   font-weight: 500;
@@ -1371,11 +1402,11 @@
   align-items: center;
   gap: 5px;
   flex: none;
-  height: 26px;
+  height: var(--control-h);
   max-width: 100%;
   padding: 0 9px;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   background: var(--bg-hover);
   color: var(--text-dim);
   font-size: 11.5px;
@@ -1393,9 +1424,10 @@
   flex: 0 1 auto;
   min-width: 0;
   max-width: min(220px, 46cqw);
-  height: 26px;
+  height: var(--control-h);
   gap: 4px;
   padding: 0 8px 0 10px;
+  border-radius: var(--r-sm);
   cursor: pointer;
   outline: none;
   border-color: transparent;
@@ -1431,10 +1463,10 @@
   max-width: calc(100vw - 16px);
   max-height: 380px;
   overflow: hidden;
-  border: 1px solid #424651;
+  border: 1px solid var(--border-strong);
   border-radius: 12px;
-  background: var(--tb-242730);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
+  background: var(--bg-modal);
+  box-shadow: 0 16px 40px var(--shadow);
   transform-origin: bottom left;
   animation: popup-enter 160ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
@@ -1533,8 +1565,8 @@
 }
 
 .send-btn {
-  width: 26px;
-  height: 26px;
+  width: var(--control-h);
+  height: var(--control-h);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1544,7 +1576,7 @@
   box-shadow: 0 2px 8px rgba(57, 120, 232, 0.28);
   color: var(--tc-ffffff);
   cursor: pointer;
-  font-size: 16px;
+  font-size: 15px;
   line-height: 1;
 }
 
@@ -1721,7 +1753,7 @@
 .steps {
   margin: 6px 0;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: var(--bg-subtle);
   overflow: hidden;
 }
