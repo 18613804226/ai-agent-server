@@ -206,7 +206,7 @@ export function Composer({
           ref={inputRef}
           className="composer-input"
           value={input}
-          placeholder="Chat with AI Editor"
+          placeholder="向 AI 发消息，@ 引用文件…（Enter 发送，Shift+Enter 换行）"
           onChange={handleInputChange}
           onBlur={() => {
             // 失焦时关闭 @ 文件选择（延迟，避免点击选项时提前关闭）
@@ -298,7 +298,7 @@ export function Composer({
             />
             <button
               type="button"
-              className={`icon-btn approval-toggle ${
+              className={`approval-toggle ${
                 config?.commandApproval === 'auto' ? 'is-auto' : 'is-ask'
               }`}
               title={
@@ -317,8 +317,8 @@ export function Composer({
               <svg
                 className="approval-icon"
                 viewBox="0 0 20 20"
-                width="16"
-                height="16"
+                width="15"
+                height="15"
                 fill="none"
                 stroke="currentColor"
                 strokeWidth="1.6"
@@ -336,6 +336,9 @@ export function Composer({
                   </>
                 )}
               </svg>
+              <span className="approval-label">
+                {config?.commandApproval === 'auto' ? '自动放行' : '需确认'}
+              </span>
             </button>
           </div>
           <div className="composer-right">

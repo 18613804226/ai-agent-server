@@ -2,7 +2,19 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type { AgentEvent } from '@repo/agent-orchestrator';
 import type { AppConfig, ProviderConfig } from '../main/config.js';
 import type { McpServerStatus } from '../shared/mcp.js';
-import type { GitDiffResult, GitStatusResult } from '../shared/git.js';
+import type {
+  GitActionResult,
+  GitBranchesResult,
+  GitCommitFilesResult,
+  GitDiffResult,
+  GitDiffScope,
+  GitFileDiffContent,
+  GitFileHeadResult,
+  GitGenerateCommitResult,
+  GitLogResult,
+  GitStashListResult,
+  GitStatusResult,
+} from '../shared/git.js';
 import type {
   DatabaseConfig,
   DatabaseConnectionInput,
@@ -42,6 +54,7 @@ export interface RunStateInfo {
  * - 云端模式：渲染进程直接用 HTTP/SSE 连后端（后端已开 CORS）
  */
 const api = {
+  platform: process.platform,
   versions: {
     node: process.versions.node,
     chrome: process.versions.chrome,
@@ -80,6 +93,8 @@ const api = {
       ipcRenderer.invoke('workspace:tree'),
     read: (path: string): Promise<{ path: string; content: string }> =>
       ipcRenderer.invoke('workspace:read', path),
+    fileUrl: (path: string): Promise<{ url: string }> =>
+      ipcRenderer.invoke('workspace:fileUrl', path),
     write: (path: string, content: string): Promise<{ ok: boolean }> =>
       ipcRenderer.invoke('workspace:write', { path, content }),
     createFile: (path: string): Promise<{ ok: boolean }> =>
@@ -100,6 +115,73 @@ const api = {
       staged?: boolean;
       untracked?: boolean;
     }): Promise<GitDiffResult> => ipcRenderer.invoke('git:diff', input),
+    diffContent: (input: {
+      gitPath: string;
+      origPath?: string;
+      scope: GitDiffScope;
+    }): Promise<GitFileDiffContent> =>
+      ipcRenderer.invoke('git:diffContent', input),
+    stage: (paths?: string[]): Promise<GitActionResult> =>
+      ipcRenderer.invoke('git:stage', paths),
+    unstage: (paths?: string[]): Promise<GitActionResult> =>
+      ipcRenderer.invoke('git:unstage', paths),
+    discard: (
+      entries: Array<{ gitPath: string; untracked?: boolean }>,
+    ): Promise<GitActionResult> => ipcRenderer.invoke('git:discard', entries),
+    commit: (input: {
+      message: string;
+      amend?: boolean;
+      stageAll?: boolean;
+    }): Promise<GitActionResult> => ipcRenderer.invoke('git:commit', input),
+    undoLastCommit: (): Promise<GitActionResult> =>
+      ipcRenderer.invoke('git:undoLastCommit'),
+    branches: (): Promise<GitBranchesResult> =>
+      ipcRenderer.invoke('git:branches'),
+    checkout: (input: {
+      name: string;
+      remote?: boolean;
+    }): Promise<GitActionResult> => ipcRenderer.invoke('git:checkout', input),
+    createBranch: (input: {
+      name: string;
+      checkout?: boolean;
+      startPoint?: string;
+    }): Promise<GitActionResult> =>
+      ipcRenderer.invoke('git:createBranch', input),
+    fetch: (): Promise<GitActionResult> => ipcRenderer.invoke('git:fetch'),
+    pull: (): Promise<GitActionResult> => ipcRenderer.invoke('git:pull'),
+    push: (): Promise<GitActionResult> => ipcRenderer.invoke('git:push'),
+    sync: (): Promise<GitActionResult> => ipcRenderer.invoke('git:sync'),
+    generateCommitMessage: (): Promise<GitGenerateCommitResult> =>
+      ipcRenderer.invoke('git:generateCommitMessage'),
+    fileHead: (path: string): Promise<GitFileHeadResult> =>
+      ipcRenderer.invoke('git:fileHead', path),
+    log: (limit?: number): Promise<GitLogResult> =>
+      ipcRenderer.invoke('git:log', limit),
+    commitFiles: (hash: string): Promise<GitCommitFilesResult> =>
+      ipcRenderer.invoke('git:commitFiles', hash),
+    commitDiffContent: (input: {
+      hash: string;
+      gitPath: string;
+      origPath?: string;
+    }): Promise<GitFileDiffContent> =>
+      ipcRenderer.invoke('git:commitDiffContent', input),
+    stashList: (): Promise<GitStashListResult> =>
+      ipcRenderer.invoke('git:stashList'),
+    stashSave: (input?: {
+      message?: string;
+      includeUntracked?: boolean;
+    }): Promise<GitActionResult> => ipcRenderer.invoke('git:stashSave', input),
+    stashApply: (input: {
+      ref: string;
+      pop?: boolean;
+    }): Promise<GitActionResult> => ipcRenderer.invoke('git:stashApply', input),
+    stashDrop: (ref: string): Promise<GitActionResult> =>
+      ipcRenderer.invoke('git:stashDrop', ref),
+    onChanged: (callback: () => void): (() => void) => {
+      const listener = () => callback();
+      ipcRenderer.on('git:changed', listener);
+      return () => ipcRenderer.removeListener('git:changed', listener);
+    },
   },
   terminal: {
     cwd: (): Promise<string> => ipcRenderer.invoke('terminal:cwd'),
@@ -225,10 +307,24 @@ const api = {
     close: (id: number): Promise<void> =>
       ipcRenderer.invoke('browser:close', id),
   },
-  // 同步 IPC：阻塞到主进程把窗口按钮底色刷出去再返回，
-  // 保证标题栏与网页配色在同一帧切换，不落后一个 IPC 往返
+  window: {
+    minimize: (): Promise<void> => ipcRenderer.invoke('window:minimize'),
+    toggleMaximize: (): Promise<boolean> =>
+      ipcRenderer.invoke('window:toggleMaximize'),
+    close: (): Promise<void> => ipcRenderer.invoke('window:close'),
+    isMaximized: (): Promise<boolean> =>
+      ipcRenderer.invoke('window:isMaximized'),
+    onMaximizedChange: (
+      callback: (maximized: boolean) => void,
+    ): (() => void) => {
+      const listener = (_event: unknown, maximized: boolean) =>
+        callback(maximized);
+      ipcRenderer.on('window:maximized', listener);
+      return () => ipcRenderer.removeListener('window:maximized', listener);
+    },
+  },
   setTheme: (theme: 'light' | 'dark'): void => {
-    ipcRenderer.sendSync('theme:set', theme);
+    ipcRenderer.send('theme:set', theme);
   },
 };
 

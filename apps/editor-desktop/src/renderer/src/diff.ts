@@ -1,8 +1,17 @@
+import type { FileChange } from './mode/types';
+
 export interface DiffLine {
   type: 'same' | 'add' | 'del';
   text: string;
   oldNo?: number;
   newNo?: number;
+}
+
+export interface AggregatedChange {
+  change: FileChange;
+  added: number;
+  deleted: number;
+  count: number;
 }
 
 const MAX_DP_CELLS = 4_000_000;
@@ -141,4 +150,211 @@ export function changeLabel(kind: string): string {
     default:
       return 'M';
   }
+}
+
+export function changeTitle(kind: string): string {
+  switch (kind) {
+    case 'created':
+      return '新增';
+    case 'deleted':
+      return '删除';
+    case 'renamed':
+      return '重命名';
+    default:
+      return '修改';
+  }
+}
+
+function normalizeChangeKey(p: string): string {
+  return p
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\.\//, '')
+    .replace(/^\/+/, '')
+    .toLowerCase();
+}
+
+/** 计算单条改动的净增删行数；新增/删除直接按行数计算避免 LCS 空行错配 */
+export function countDiffLines(
+  before: string | undefined,
+  after: string | undefined,
+  kind: FileChange['kind'],
+): { added: number; deleted: number } {
+  if (kind === 'created' || before === undefined) {
+    return {
+      added: after ? after.split('\n').length : 0,
+      deleted: 0,
+    };
+  }
+  if (kind === 'deleted' || after === undefined) {
+    return {
+      added: 0,
+      deleted: before ? before.split('\n').length : 0,
+    };
+  }
+  if (before === after) return { added: 0, deleted: 0 };
+  const lines = diffLines(before, after);
+  let added = 0;
+  let deleted = 0;
+  for (const l of lines) {
+    if (l.type === 'add') added++;
+    else if (l.type === 'del') deleted++;
+  }
+  return { added, deleted };
+}
+
+/**
+ * 按文件路径合并本轮多次改动：
+ * 以第一次修改前的 before 为基线、最后一次 after 为结果，过滤写了又改回原样或新建后又删除的无效条目。
+ */
+export function aggregateChanges(changes?: FileChange[]): AggregatedChange[] {
+  if (!changes?.length) return [];
+  const map = new Map<
+    string,
+    { change: FileChange; count: number; createdInTurn: boolean }
+  >();
+
+  for (const e of changes) {
+    const key = normalizeChangeKey(e.path);
+    if (!key) continue;
+
+    if (e.kind === 'renamed' && e.from) {
+      const fromKey = normalizeChangeKey(e.from);
+      const fromPrev = map.get(fromKey);
+      if (fromPrev && fromKey !== key) {
+        map.delete(fromKey);
+        map.set(key, {
+          change: {
+            ...e,
+            before:
+              fromPrev.change.before !== undefined
+                ? fromPrev.change.before
+                : e.before,
+            from: fromPrev.change.from ?? e.from,
+          },
+          count: fromPrev.count + 1,
+          createdInTurn: fromPrev.createdInTurn,
+        });
+        continue;
+      }
+    }
+
+    const prev = map.get(key);
+    if (!prev) {
+      map.set(key, {
+        change: e,
+        count: 1,
+        createdInTurn: e.kind === 'created',
+      });
+      continue;
+    }
+
+    if (e.kind === 'deleted' && prev.createdInTurn) {
+      map.delete(key);
+      continue;
+    }
+
+    const nextKind: FileChange['kind'] =
+      e.kind === 'deleted'
+        ? 'deleted'
+        : prev.createdInTurn
+          ? 'created'
+          : prev.change.kind === 'renamed'
+            ? 'renamed'
+            : e.kind;
+
+    map.set(key, {
+      change: {
+        ...e,
+        kind: nextKind,
+        before:
+          prev.change.before !== undefined ? prev.change.before : e.before,
+        from: prev.change.from ?? e.from,
+      },
+      count: prev.count + 1,
+      createdInTurn: prev.createdInTurn,
+    });
+  }
+
+  const out: AggregatedChange[] = [];
+  for (const entry of map.values()) {
+    const c = entry.change;
+    if (
+      c.kind === 'modified' &&
+      c.before !== undefined &&
+      c.after !== undefined &&
+      c.before === c.after
+    ) {
+      continue;
+    }
+    const { added, deleted } = countDiffLines(c.before, c.after, c.kind);
+    out.push({ change: c, added, deleted, count: entry.count });
+  }
+  return out;
+}
+
+/** 拆出文件名与所属目录，便于列表里文件名加粗、目录弱化显示 */
+export function splitPathParts(path: string): { name: string; dir: string } {
+  const norm = path.trim().replace(/\\/g, '/').replace(/^\/+/, '');
+  const idx = norm.lastIndexOf('/');
+  if (idx < 0) return { name: norm, dir: '' };
+  return { name: norm.slice(idx + 1), dir: norm.slice(0, idx) };
+}
+
+/** 计算 5 格迷你改动比例条 */
+export function changeRatioBlocks(
+  added: number,
+  deleted: number,
+  totalBlocks = 5,
+): Array<'add' | 'del' | 'empty'> {
+  const sum = added + deleted;
+  if (sum <= 0) return Array.from({ length: totalBlocks }, () => 'empty');
+
+  const minFilled = added > 0 && deleted > 0 ? 2 : 1;
+  const filled = Math.min(
+    totalBlocks,
+    Math.max(minFilled, Math.round(Math.log2(sum + 1) * 0.9)),
+  );
+
+  let addCount = 0;
+  let delCount = 0;
+  if (added > 0 && deleted > 0) {
+    addCount = Math.max(
+      1,
+      Math.min(filled - 1, Math.round((added / sum) * filled)),
+    );
+    delCount = filled - addCount;
+  } else if (added > 0) {
+    addCount = filled;
+  } else {
+    delCount = filled;
+  }
+
+  const out: Array<'add' | 'del' | 'empty'> = [];
+  for (let i = 0; i < addCount; i++) out.push('add');
+  for (let i = 0; i < delCount; i++) out.push('del');
+  while (out.length < totalBlocks) out.push('empty');
+  return out;
+}
+
+/** 生成回滚确认提示的影响范围描述 */
+export function describeRevertImpact(changes: FileChange[]): string {
+  const items = aggregateChanges(changes);
+  if (!items.length) return '将回滚本次改动';
+  let created = 0;
+  let modified = 0;
+  let deleted = 0;
+  let renamed = 0;
+  for (const { change } of items) {
+    if (change.kind === 'created') created++;
+    else if (change.kind === 'deleted') deleted++;
+    else if (change.kind === 'renamed') renamed++;
+    else modified++;
+  }
+  const parts: string[] = [];
+  if (created > 0) parts.push(`删除 ${created} 个新增文件`);
+  if (modified > 0) parts.push(`还原 ${modified} 个修改文件`);
+  if (deleted > 0) parts.push(`恢复 ${deleted} 个已删除文件`);
+  if (renamed > 0) parts.push(`还原 ${renamed} 个重命名文件`);
+  return parts.length ? `将${parts.join('、')}` : '将回滚本次改动';
 }

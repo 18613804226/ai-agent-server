@@ -17,8 +17,11 @@
                 : 'dark';
           document.documentElement.dataset.theme = theme;
           document.documentElement.style.colorScheme = theme;
-          // Windows 隐藏原生标题栏后，顶栏要留出系统窗口按钮的位置
-          if (/Windows/i.test(navigator.userAgent)) {
+          // Windows / Linux 隐藏原生标题栏后，顶栏作为可拖拽窗口标题栏
+          var isNonMacTitlebar = window.electron
+            ? window.electron.platform !== 'darwin'
+            : /Windows|Linux/i.test(navigator.userAgent);
+          if (isNonMacTitlebar) {
             document.documentElement.dataset.winTitlebar = '1';
           }
           if (window.electron && window.electron.setTheme) {

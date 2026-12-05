@@ -128,6 +128,8 @@ export interface ChatEvent {
   question?: string;
   options?: string[];
   allowCustom?: boolean;
+  /** clarification_request / approval_request 的自动超时时间（毫秒） */
+  timeoutMs?: number;
   /** todo_list 事件携带的任务清单 */
   todos?: TodoItem[];
   /** tool_call / tool_result 的本轮序号，UI 据此匹配 */

@@ -1,7 +1,8 @@
 import { app, BrowserWindow, Menu, nativeTheme, shell } from 'electron';
 import { existsSync, readdirSync } from 'fs';
 import { join } from 'path';
-import { registerIpc, titleBarOverlayFor } from './ipc.js';
+import { registerIpc } from './ipc.js';
+import { gitWatcher } from './git/index.js';
 import { ensureDemoWorkspace } from './demo-workspace.js';
 import { loadEnv } from './env.js';
 import { getConfig, setConfig } from './config.js';
@@ -48,14 +49,11 @@ function createWindow(): void {
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#1e1e1e' : '#ffffff',
     title: 'DieTai Editor Desktop',
     ...(icon ? { icon } : {}),
-    // Windows / Linux 隐藏原生标题栏：右上角的窗口按钮由系统绘制，
-    // 底色与图标色由应用主题决定（theme:set 时刷新）
+    // Windows / Linux 隐藏原生标题栏并禁用 titleBarOverlay，
+    // 右上角最小化/最大化/关闭按钮由顶栏内自定义组件绘制，与主题严格同步
     ...(process.platform !== 'darwin'
       ? {
           titleBarStyle: 'hidden' as const,
-          titleBarOverlay: titleBarOverlayFor(
-            nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
-          ),
         }
       : {}),
     webPreferences: {
@@ -71,6 +69,14 @@ function createWindow(): void {
   });
 
   win.on('ready-to-show', () => win.show());
+
+  const sendMaximized = (maximized: boolean) => {
+    if (!win.isDestroyed()) {
+      win.webContents.send('window:maximized', maximized);
+    }
+  };
+  win.on('maximize', () => sendMaximized(true));
+  win.on('unmaximize', () => sendMaximized(false));
 
   // 外链用系统浏览器打开，不在应用内跳转
   win.webContents.setWindowOpenHandler((details) => {
@@ -111,6 +117,10 @@ app.whenReady().then(() => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
+});
+
+app.on('before-quit', () => {
+  gitWatcher.dispose();
 });
 
 app.on('window-all-closed', () => {

@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme } from 'electron';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
-import { basename, dirname, join, resolve } from 'path';
+import { basename, dirname, join, resolve, sep } from 'path';
+import { pathToFileURL } from 'url';
 import { spawn } from 'child_process';
 import {
   buildWorkspaceTree,
@@ -18,7 +19,34 @@ import { ensureDemoWorkspace } from './demo-workspace.js';
 import { browserManager } from './browser.js';
 import { getDatabaseManager } from './database.js';
 import { mcpManager } from './mcp.js';
-import { gitDiff, gitStatus } from './git.js';
+import {
+  gitBranches,
+  gitCheckoutBranch,
+  gitCommit,
+  gitCommitDiffContent,
+  gitCommitFiles,
+  gitCreateBranch,
+  gitDiff,
+  gitDiffContent,
+  gitDiscard,
+  gitFetch,
+  gitFileHead,
+  gitGenerateCommitMessage,
+  gitLog,
+  gitPull,
+  gitPush,
+  gitStage,
+  gitStashApply,
+  gitStashDrop,
+  gitStashList,
+  gitStashSave,
+  gitStatus,
+  gitSync,
+  gitUndoLastCommit,
+  gitUnstage,
+  gitWatcher,
+} from './git/index.js';
+import type { GitDiffScope } from '../shared/git.js';
 import type { DatabaseConnectionInput } from '../shared/database.js';
 import {
   getConfig,
@@ -35,12 +63,17 @@ let terminalCwd: string | null = null;
 let spawnedChild: ReturnType<typeof spawn> | null = null;
 let spawnedPid: number | null = null;
 
-/** 隐藏原生标题栏后，右上角窗口按钮区域的底色 / 图标色由应用统一提供 */
-export const TITLE_BAR_HEIGHT = 48;
-export function titleBarOverlayFor(theme: 'light' | 'dark') {
-  return theme === 'light'
-    ? { color: '#f0f2f6', symbolColor: '#1f2328', height: TITLE_BAR_HEIGHT }
-    : { color: '#191b21', symbolColor: '#e8eaf0', height: TITLE_BAR_HEIGHT };
+/** 更新系统主题与窗口底层背景色（避免窗口调整大小时闪烁不一致） */
+function applyWindowTheme(theme: 'light' | 'dark'): void {
+  const bg = theme === 'light' ? '#ffffff' : '#1e1e1e';
+  for (const win of BrowserWindow.getAllWindows()) {
+    try {
+      win.setBackgroundColor(bg);
+    } catch {
+      /* 窗口已销毁时忽略 */
+    }
+  }
+  nativeTheme.themeSource = theme;
 }
 
 function getAgent(): LocalAgent {
@@ -63,22 +96,66 @@ function persistRoots(): void {
   });
 }
 
+function isInsideWorkspaceRoot(root: string, abs: string): boolean {
+  const normRoot = process.platform === 'win32' ? root.toLowerCase() : root;
+  const normAbs = process.platform === 'win32' ? abs.toLowerCase() : abs;
+  return normAbs === normRoot || normAbs.startsWith(normRoot + sep);
+}
+
+/** 把工作区相对路径解析成允许访问的绝对路径 */
+function resolveWorkspaceAbsPath(roots: string[], relPath: string): string {
+  if (!roots.length) throw new Error('请先打开文件夹');
+  const normalized = String(relPath ?? '')
+    .replace(/\\/g, '/')
+    .replace(/^\/+/, '');
+  if (!normalized) throw new Error('文件路径不能为空');
+  const [first, ...rest] = normalized.split('/');
+  const namedRoot = roots.find((r) => basename(resolve(r)) === first);
+  if (namedRoot) {
+    const rootAbs = resolve(namedRoot);
+    const abs = resolve(rootAbs, rest.join('/'));
+    if (isInsideWorkspaceRoot(rootAbs, abs)) return abs;
+    throw new Error(`路径越界：${relPath}`);
+  }
+  for (const r of roots) {
+    const rootAbs = resolve(r);
+    const abs = resolve(rootAbs, normalized);
+    if (isInsideWorkspaceRoot(rootAbs, abs) && existsSync(abs)) return abs;
+  }
+  const primaryAbs = resolve(roots[0]);
+  const fallback = resolve(primaryAbs, normalized);
+  if (isInsideWorkspaceRoot(primaryAbs, fallback)) return fallback;
+  throw new Error(`路径越界：${relPath}`);
+}
+
 export function registerIpc(): void {
-  // 同步 handler：必须设置 event.returnValue，否则 sendSync 会一直等
-  ipcMain.on('theme:set', (event, theme: 'light' | 'dark') => {
+  ipcMain.on('theme:set', (_event, theme: 'light' | 'dark') => {
     if (theme === 'light' || theme === 'dark') {
-      // 先刷窗口按钮底色（视觉最敏感），再更新 themeSource（系统对话框等）
-      const overlay = titleBarOverlayFor(theme);
-      for (const win of BrowserWindow.getAllWindows()) {
-        try {
-          win.setTitleBarOverlay(overlay);
-        } catch {
-          // macOS 用交通灯按钮，没有 titleBarOverlay
-        }
-      }
-      nativeTheme.themeSource = theme;
+      applyWindowTheme(theme);
     }
-    event.returnValue = null;
+  });
+
+  ipcMain.handle('window:minimize', (event) => {
+    BrowserWindow.fromWebContents(event.sender)?.minimize();
+  });
+
+  ipcMain.handle('window:toggleMaximize', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win) return false;
+    if (win.isMaximized()) {
+      win.unmaximize();
+      return false;
+    }
+    win.maximize();
+    return true;
+  });
+
+  ipcMain.handle('window:close', (event) => {
+    BrowserWindow.fromWebContents(event.sender)?.close();
+  });
+
+  ipcMain.handle('window:isMaximized', (event) => {
+    return BrowserWindow.fromWebContents(event.sender)?.isMaximized() ?? false;
   });
 
   ipcMain.handle('config:get', () => getConfig());
@@ -148,6 +225,7 @@ export function registerIpc(): void {
     }
     persistRoots();
     terminalCwd = null;
+    void gitWatcher.updateRoots(getAgent().roots);
     return rootInfo();
   });
 
@@ -155,6 +233,7 @@ export function registerIpc(): void {
     getAgent().removeWorkspace(path);
     persistRoots();
     terminalCwd = null;
+    void gitWatcher.updateRoots(getAgent().roots);
     return rootInfo();
   });
 
@@ -164,6 +243,7 @@ export function registerIpc(): void {
     getAgent().addWorkspace(dir);
     persistRoots();
     terminalCwd = null;
+    void gitWatcher.updateRoots(getAgent().roots);
     return rootInfo();
   });
 
@@ -179,12 +259,20 @@ export function registerIpc(): void {
     return { path, content: readWorkspaceFile(roots, path) };
   });
 
+  ipcMain.handle('workspace:fileUrl', (_event, path: string) => {
+    const roots = getAgent().roots;
+    const abs = resolveWorkspaceAbsPath(roots, path);
+    if (!existsSync(abs)) throw new Error(`文件不存在：${path}`);
+    return { url: pathToFileURL(abs).href };
+  });
+
   ipcMain.handle(
     'workspace:write',
     (_event, payload: { path: string; content: string }) => {
       const roots = getAgent().roots;
       if (!roots.length) throw new Error('请先打开文件夹');
       writeWorkspaceFile(roots, payload.path, payload.content);
+      gitWatcher.trigger();
       return { ok: true };
     },
   );
@@ -193,6 +281,7 @@ export function registerIpc(): void {
     const roots = getAgent().roots;
     if (!roots.length) throw new Error('请先打开文件夹');
     writeWorkspaceFile(roots, path, '');
+    gitWatcher.trigger();
     return { ok: true };
   });
 
@@ -200,6 +289,7 @@ export function registerIpc(): void {
     const roots = getAgent().roots;
     if (!roots.length) throw new Error('请先打开文件夹');
     createWorkspaceDirectory(roots, path);
+    gitWatcher.trigger();
     return { ok: true };
   });
 
@@ -207,6 +297,7 @@ export function registerIpc(): void {
     const roots = getAgent().roots;
     if (!roots.length) throw new Error('请先打开文件夹');
     deleteWorkspacePath(roots, path);
+    gitWatcher.trigger();
     return { ok: true };
   });
 
@@ -216,6 +307,7 @@ export function registerIpc(): void {
       const roots = getAgent().roots;
       if (!roots.length) throw new Error('请先打开文件夹');
       renameWorkspacePath(roots, payload.from, payload.to);
+      gitWatcher.trigger();
       return { ok: true };
     },
   );
@@ -224,8 +316,16 @@ export function registerIpc(): void {
     getAgent().clearWorkspace();
     persistRoots();
     terminalCwd = null;
+    void gitWatcher.updateRoots([]);
     return { ok: true };
   });
+
+  gitWatcher.onChange(() => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send('git:changed');
+    }
+  });
+  void gitWatcher.updateRoots(getAgent().roots);
 
   ipcMain.handle('git:status', () => gitStatus(getAgent().roots));
 
@@ -235,6 +335,104 @@ export function registerIpc(): void {
       _event,
       input: { gitPath: string; staged?: boolean; untracked?: boolean },
     ) => gitDiff(getAgent().roots, input),
+  );
+
+  ipcMain.handle(
+    'git:diffContent',
+    (
+      _event,
+      input: { gitPath: string; origPath?: string; scope: GitDiffScope },
+    ) => gitDiffContent(getAgent().roots, input),
+  );
+
+  ipcMain.handle('git:stage', (_event, paths?: string[]) =>
+    gitStage(getAgent().roots, paths),
+  );
+
+  ipcMain.handle('git:unstage', (_event, paths?: string[]) =>
+    gitUnstage(getAgent().roots, paths),
+  );
+
+  ipcMain.handle(
+    'git:discard',
+    (_event, entries: Array<{ gitPath: string; untracked?: boolean }>) =>
+      gitDiscard(getAgent().roots, entries),
+  );
+
+  ipcMain.handle(
+    'git:commit',
+    (
+      _event,
+      input: { message: string; amend?: boolean; stageAll?: boolean },
+    ) => gitCommit(getAgent().roots, input),
+  );
+
+  ipcMain.handle('git:undoLastCommit', () =>
+    gitUndoLastCommit(getAgent().roots),
+  );
+
+  ipcMain.handle('git:branches', () => gitBranches(getAgent().roots));
+
+  ipcMain.handle(
+    'git:checkout',
+    (_event, input: { name: string; remote?: boolean }) =>
+      gitCheckoutBranch(getAgent().roots, input),
+  );
+
+  ipcMain.handle(
+    'git:createBranch',
+    (
+      _event,
+      input: { name: string; checkout?: boolean; startPoint?: string },
+    ) => gitCreateBranch(getAgent().roots, input),
+  );
+
+  ipcMain.handle('git:fetch', () => gitFetch(getAgent().roots));
+
+  ipcMain.handle('git:pull', () => gitPull(getAgent().roots));
+
+  ipcMain.handle('git:push', () => gitPush(getAgent().roots));
+
+  ipcMain.handle('git:sync', () => gitSync(getAgent().roots));
+
+  ipcMain.handle('git:generateCommitMessage', () =>
+    gitGenerateCommitMessage(getAgent().roots),
+  );
+
+  ipcMain.handle('git:fileHead', (_event, path: string) =>
+    gitFileHead(getAgent().roots, path),
+  );
+
+  ipcMain.handle('git:log', (_event, limit?: number) =>
+    gitLog(getAgent().roots, limit),
+  );
+
+  ipcMain.handle('git:commitFiles', (_event, hash: string) =>
+    gitCommitFiles(getAgent().roots, hash),
+  );
+
+  ipcMain.handle(
+    'git:commitDiffContent',
+    (_event, input: { hash: string; gitPath: string; origPath?: string }) =>
+      gitCommitDiffContent(getAgent().roots, input),
+  );
+
+  ipcMain.handle('git:stashList', () => gitStashList(getAgent().roots));
+
+  ipcMain.handle(
+    'git:stashSave',
+    (_event, input?: { message?: string; includeUntracked?: boolean }) =>
+      gitStashSave(getAgent().roots, input),
+  );
+
+  ipcMain.handle(
+    'git:stashApply',
+    (_event, input: { ref: string; pop?: boolean }) =>
+      gitStashApply(getAgent().roots, input),
+  );
+
+  ipcMain.handle('git:stashDrop', (_event, ref: string) =>
+    gitStashDrop(getAgent().roots, ref),
   );
 
   ipcMain.handle('terminal:cwd', () => terminalCwd || getAgent().root || '');
@@ -289,6 +487,8 @@ export function registerIpc(): void {
           output: `${decodeProcOutput(e.stdout, e.stderr)}${e.message || ''}`,
           cwd,
         };
+      } finally {
+        gitWatcher.trigger();
       }
     },
   );
@@ -354,6 +554,7 @@ export function registerIpc(): void {
         }
         if (!event.sender.isDestroyed())
           event.sender.send('terminal:output', { type: 'exit', code });
+        gitWatcher.trigger();
       });
       spawnedChild = child;
       spawnedPid = child.pid ?? null;
@@ -419,6 +620,7 @@ export function registerIpc(): void {
     } finally {
       agent.setEventSink(null);
       if (controller?.signal === signal) controller = null;
+      gitWatcher.trigger();
     }
     },
   );
@@ -434,6 +636,7 @@ export function registerIpc(): void {
         return await agent.execTool(payload.name, payload.args ?? {});
       } finally {
         agent.setEventSink(null);
+        gitWatcher.trigger();
       }
     },
   );
@@ -458,7 +661,11 @@ export function registerIpc(): void {
     },
   );
 
-  ipcMain.handle('agent:undo', () => getAgent().undoLastRun());
+  ipcMain.handle('agent:undo', () => {
+    const res = getAgent().undoLastRun();
+    gitWatcher.trigger();
+    return res;
+  });
 
   ipcMain.handle('agent:getChanges', () => getAgent().getChanges());
 
@@ -491,10 +698,10 @@ export function registerIpc(): void {
 
   // 内置浏览器
   ipcMain.handle('browser:create', (_event, url: string) =>
-    browserManager.create(url),
+    browserManager.create(url, getAgent().roots),
   );
   ipcMain.handle('browser:navigate', (_event, id: number, url: string) =>
-    browserManager.navigate(id, url),
+    browserManager.navigate(id, url, getAgent().roots),
   );
   ipcMain.handle(
     'browser:setBounds',

@@ -3,6 +3,8 @@ import {
   WebContentsView,
   type Rectangle,
 } from 'electron';
+import { resolve, sep } from 'path';
+import { fileURLToPath } from 'url';
 
 interface BrowserTab {
   id: number;
@@ -13,9 +15,17 @@ interface BrowserTab {
 /** 只允许访问本机服务（localhost / 127.0.0.1） */
 const ALLOWED_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
+function isInsideRoot(root: string, target: string): boolean {
+  const normRoot =
+    process.platform === 'win32' ? root.toLowerCase() : root;
+  const normTarget =
+    process.platform === 'win32' ? target.toLowerCase() : target;
+  return normTarget === normRoot || normTarget.startsWith(normRoot + sep);
+}
+
 /**
  * 内置浏览器：管理 WebContentsView 标签。
- * 仅允许 http(s) 且 host 在白名单内，防止内嵌浏览器被用于访问本地文件/任意站点。
+ * 仅允许 http(s) 本机服务，或工作区目录内的 file:// 页面，防止访问任意站点或工作区外本地文件。
  */
 export class BrowserManager {
   private tabs = new Map<number, BrowserTab>();
@@ -28,17 +38,23 @@ export class BrowserManager {
     return win;
   }
 
-  isAllowed(url: string): boolean {
+  isAllowed(url: string, allowedRoots: string[] = []): boolean {
     try {
       const u = new URL(url);
-      if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
-      return ALLOWED_HOSTS.has(u.hostname);
+      if (u.protocol === 'http:' || u.protocol === 'https:') {
+        return ALLOWED_HOSTS.has(u.hostname);
+      }
+      if (u.protocol === 'file:') {
+        const abs = resolve(fileURLToPath(u));
+        return allowedRoots.some((r) => isInsideRoot(resolve(r), abs));
+      }
+      return false;
     } catch {
       return false;
     }
   }
 
-  create(url: string): number {
+  create(url: string, allowedRoots: string[] = []): number {
     const win = this.mainWindow();
     const view = new WebContentsView({
       webPreferences: {
@@ -50,14 +66,18 @@ export class BrowserManager {
     win.contentView.addChildView(view);
     const id = this.nextId++;
     this.tabs.set(id, { id, view, url: 'about:blank' });
-    this.navigate(id, url);
+    this.navigate(id, url, allowedRoots);
     return id;
   }
 
-  navigate(id: number, url: string): { ok: boolean; url: string } {
+  navigate(
+    id: number,
+    url: string,
+    allowedRoots: string[] = [],
+  ): { ok: boolean; url: string } {
     const tab = this.tabs.get(id);
     if (!tab) return { ok: false, url: '' };
-    if (!this.isAllowed(url)) {
+    if (!this.isAllowed(url, allowedRoots)) {
       return { ok: false, url: tab.url };
     }
     tab.url = url;

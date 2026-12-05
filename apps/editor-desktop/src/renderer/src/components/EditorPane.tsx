@@ -6,166 +6,239 @@ import {
   type RefObject,
 } from 'react';
 import { BrowserPanel } from './BrowserPanel';
-import { CodeEditor, type CodeEditorHandle } from './CodeEditor';
+import {
+  CodeEditor,
+  languageFor,
+  type CodeEditorHandle,
+  type EditorStatusInfo,
+} from './CodeEditor';
 import { DatabasePanel } from './DatabasePanel';
 import { DiffView } from './DiffView';
+import { GitDiffEditor, type GitDiffEditorHandle } from './GitDiffEditor';
 import { Terminal } from './Terminal';
 import { Welcome } from './Welcome';
+import {
+  changeTitle,
+  countDiffLines,
+  splitPathParts,
+} from '../diff';
+import {
+  fileIconKind,
+  fileIconLabel,
+  fileName,
+  isBrowserPreviewableFile,
+  languageDisplayName,
+} from '../fileIcons';
 import type { FileChange } from '../mode/types';
+import type { GitFileDiffContent } from '../../../shared/git';
 import type { EditorTab } from '../hooks/useAgentRun';
 
-function fileName(path: string): string {
-  return path.split(/[\\/]/).pop() || path;
+function TabCloseIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="12"
+      height="12"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <path d="m4 4 8 8m0-8-8 8" />
+    </svg>
+  );
 }
 
-/** 扩展名 → 图标类型 */
-const ICON_KINDS: Record<string, string> = {
-  tsx: 'react',
-  jsx: 'react',
-  ts: 'typescript',
-  mts: 'typescript',
-  cts: 'typescript',
-  js: 'javascript',
-  mjs: 'javascript',
-  cjs: 'javascript',
-  json: 'json',
-  jsonc: 'json',
-  css: 'style',
-  scss: 'style',
-  less: 'style',
-  md: 'markdown',
-  mdx: 'markdown',
-  html: 'html',
-  htm: 'html',
-  go: 'go',
-  java: 'java',
-  py: 'python',
-  c: 'c',
-  cpp: 'cpp',
-  cc: 'cpp',
-  cxx: 'cpp',
-  h: 'cpp',
-  hpp: 'cpp',
-  hh: 'cpp',
-  cs: 'csharp',
-  php: 'php',
-  rb: 'ruby',
-  rs: 'rust',
-  swift: 'swift',
-  kt: 'kotlin',
-  kts: 'kotlin',
-  sh: 'shell',
-  bash: 'shell',
-  zsh: 'shell',
-  bat: 'shell',
-  cmd: 'shell',
-  sql: 'sql',
-  vue: 'vue',
-  yaml: 'yaml',
-  yml: 'yaml',
-  xml: 'xml',
-  toml: 'toml',
-};
-
-/** 图标类型 → 显示文本 */
-const ICON_LABELS: Record<string, string> = {
-  react: '<>',
-  typescript: 'TS',
-  javascript: 'JS',
-  json: '{}',
-  style: '#',
-  markdown: 'M',
-  html: '5',
-  go: 'GO',
-  java: 'JAVA',
-  python: 'PY',
-  c: 'C',
-  cpp: 'C++',
-  csharp: 'C#',
-  php: 'PHP',
-  ruby: 'RB',
-  rust: 'RS',
-  swift: 'Swift',
-  kotlin: 'KT',
-  shell: 'SH',
-  sql: 'SQL',
-  vue: 'Vue',
-  yaml: 'YML',
-  xml: 'XML',
-  toml: 'TOML',
-};
-
-function fileIconKind(path: string): string {
-  const extension = fileName(path).split('.').pop()?.toLowerCase() ?? '';
-  return ICON_KINDS[extension] ?? 'default';
+function WelcomeIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="13"
+      height="13"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M8 2.2 9.4 6.6 13.8 8 9.4 9.4 8 13.8 6.6 9.4 2.2 8 6.6 6.6Z" />
+    </svg>
+  );
 }
 
-function fileIconLabel(path: string): string {
-  return ICON_LABELS[fileIconKind(path)] ?? '·';
+function BrowserIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="13"
+      height="13"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="8" cy="8" r="5.5" />
+      <path d="M2.5 8h11M8 2.5a8.5 8.5 0 0 1 0 11M8 2.5a8.5 8.5 0 0 0 0 11" />
+    </svg>
+  );
 }
 
-/** 中间编辑区：标签栏 + 编辑器/对比/欢迎页 + 终端 */
+function DatabaseIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="13"
+      height="13"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <ellipse cx="8" cy="4.2" rx="5" ry="1.8" />
+      <path d="M3 4.2v7.6c0 1 2.2 1.8 5 1.8s5-.8 5-1.8V4.2" />
+      <path d="M3 8c0 1 2.2 1.8 5 1.8s5-.8 5-1.8" />
+    </svg>
+  );
+}
+
+/** 中间编辑区：标签栏 + 编辑器/对比/欢迎页 + 终端 + 底部状态栏 */
 export function EditorPane({
   editorTabs,
   activeFile,
   activeDiff,
+  activeDiffList = [],
+  activeGitDiff,
+  activeFileGitHead = null,
+  gitDiffDirty,
+  gitDiffBusy,
   fileContent,
   streamingEditPath,
   tabContextMenu,
   terminalOpen,
   editorRef,
+  gitDiffRef,
   onSelectTab,
   onRequestCloseTabs,
   onOpenDemoWorkspace,
   onTabContextMenu,
   onCloseDiff,
+  onSelectDiff,
+  onOpenFileFromDiff,
+  onSelectGitDiffTab,
+  onCloseGitDiff,
+  onGitDiffDirtyChange,
+  onSaveGitDiff,
+  onStageGitDiff,
+  onUnstageGitDiff,
+  onOpenFileFromGitDiff,
   onApplyDiff,
   onRevertDiff,
   onEditorChange,
   onAskAI,
   onCloseTerminal,
   browserUrl,
+  browserPreview,
   onCloseBrowser,
   browserTabActive,
   onSelectBrowserTab,
   onOpenBrowser,
+  onOpenFileInBrowser,
+  onReloadBrowserPreview,
   databaseOpen,
   databaseTabActive,
   onSelectDatabaseTab,
   onCloseDatabase,
+  gitBranch = null,
+  onOpenGitView,
+  onRetryOpenFile,
 }: {
   editorTabs: EditorTab[];
   activeFile: string;
   activeDiff: FileChange | null;
+  activeDiffList?: FileChange[];
+  activeGitDiff: GitFileDiffContent | null;
+  activeFileGitHead?: string | null;
+  gitDiffDirty: boolean;
+  gitDiffBusy: boolean;
   fileContent: string;
   streamingEditPath: string | null;
   tabContextMenu: { x: number; y: number; path: string } | null;
   terminalOpen: boolean;
   editorRef: RefObject<CodeEditorHandle | null>;
+  gitDiffRef: RefObject<GitDiffEditorHandle | null>;
   onSelectTab: (path: string) => void;
   onRequestCloseTabs: (paths: string[]) => void;
   onOpenDemoWorkspace: () => void;
   onTabContextMenu: (menu: { x: number; y: number; path: string } | null) => void;
   onCloseDiff: () => void;
+  onSelectDiff?: (change: FileChange) => void;
+  onOpenFileFromDiff?: (path: string) => void;
+  onSelectGitDiffTab: () => void;
+  onCloseGitDiff: () => void;
+  onGitDiffDirtyChange: (dirty: boolean) => void;
+  onSaveGitDiff: (path: string, content: string) => Promise<void>;
+  onStageGitDiff: (gitPath: string) => void;
+  onUnstageGitDiff: (gitPath: string, origPath?: string) => void;
+  onOpenFileFromGitDiff: (path: string) => void;
   onRevertDiff?: (change: FileChange) => void;
   onEditorChange: (content: string) => void;
   onAskAI: (path: string, selection?: string) => void;
   onCloseTerminal: () => void;
   onApplyDiff: (path: string, content: string) => void;
   browserUrl: string | null;
+  browserPreview?: { path: string; html: string } | null;
   onCloseBrowser: () => void;
   browserTabActive: boolean;
   onSelectBrowserTab: () => void;
   onOpenBrowser: (url: string) => void;
+  onOpenFileInBrowser?: (path: string) => void;
+  onReloadBrowserPreview?: () => void;
   databaseOpen: boolean;
   databaseTabActive: boolean;
   onSelectDatabaseTab: () => void;
   onCloseDatabase: () => void;
+  gitBranch?: string | null;
+  onOpenGitView?: () => void;
+  onRetryOpenFile?: (path: string) => void;
 }) {
   const [terminalHeight, setTerminalHeight] = useState(
     () => Number(localStorage.getItem('editor_terminal_height')) || 240,
   );
+  const [editorStatus, setEditorStatus] = useState<EditorStatusInfo | null>(
+    null,
+  );
   const tabsRef = useRef<HTMLDivElement>(null);
+  const activeTab = editorTabs.find((tab) => tab.path === activeFile);
+
+  const activeDiffTabLabel = (() => {
+    if (!activeDiff) return '';
+    const { name, dir } = splitPathParts(activeDiff.path);
+    const hasDuplicateName =
+      activeDiffList.some(
+        (item) =>
+          item.path !== activeDiff.path && fileName(item.path) === name,
+      ) ||
+      editorTabs.some(
+        (tab) => tab.path !== activeDiff.path && fileName(tab.path) === name,
+      );
+    if (!hasDuplicateName || !dir) return name;
+    const parent = dir.split('/').pop();
+    return parent ? `${parent}/${name}` : name;
+  })();
+
+  const activeDiffCounts = activeDiff
+    ? countDiffLines(activeDiff.before, activeDiff.after, activeDiff.kind)
+    : null;
+
+  useEffect(() => {
+    if (!activeFile || activeTab?.missingError) setEditorStatus(null);
+  }, [activeFile, activeTab?.missingError]);
 
   // 标签栏支持鼠标滚轮横向滚动（隐藏滚动条时仍可滑动）
   useEffect(() => {
@@ -217,48 +290,54 @@ export function EditorPane({
             const isActive =
               !browserTabActive &&
               !databaseTabActive &&
-              activeFile === tab.path &&
-              !activeDiff;
+              !activeDiff &&
+              !activeGitDiff &&
+              activeFile === tab.path;
             const isDirty = tab.content !== tab.savedContent;
-              return (
-                <div
-                  key={tab.path}
-                  className={`editor-tab-item ${isActive ? 'active' : ''}`}
-                  role="presentation"
-                  onContextMenu={(event) => {
+            return (
+              <div
+                key={tab.path}
+                className={`editor-tab-item closable${isActive ? ' active' : ''}${isDirty ? ' dirty' : ''}`}
+                role="presentation"
+                onAuxClick={(event) => {
+                  if (event.button === 1) {
                     event.preventDefault();
-                    onTabContextMenu({
-                      x: Math.min(event.clientX, window.innerWidth - 180),
-                      y: Math.min(event.clientY, window.innerHeight - 150),
-                      path: tab.path,
-                    });
-                  }}
+                    onRequestCloseTabs([tab.path]);
+                  }
+                }}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  onTabContextMenu({
+                    x: Math.min(event.clientX, window.innerWidth - 180),
+                    y: Math.min(event.clientY, window.innerHeight - 150),
+                    path: tab.path,
+                  });
+                }}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  className="editor-tab-button"
+                  title={tab.path}
+                  onClick={() => onSelectTab(tab.path)}
                 >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    className="editor-tab-button"
-                    title={tab.path}
-                    onClick={() => onSelectTab(tab.path)}
+                  <span
+                    className={`editor-file-icon editor-file-icon-${fileIconKind(
+                      tab.path,
+                    )}`}
+                    aria-hidden="true"
                   >
-                    <span
-                      className={`editor-file-icon editor-file-icon-${fileIconKind(
-                        tab.path,
-                      )}`}
-                      aria-hidden="true"
-                    >
-                      {fileIconLabel(tab.path)}
-                    </span>
-                    <span className="editor-tab-label">
-                      {fileName(tab.path)}
-                    </span>
-                    {isDirty ? (
-                      <span className="editor-tab-dirty" aria-label="未保存">
-                        ●
-                      </span>
-                    ) : null}
-                  </button>
+                    {fileIconLabel(tab.path)}
+                  </span>
+                  <span className="editor-tab-label">
+                    {fileName(tab.path)}
+                  </span>
+                </button>
+                <span className="editor-tab-end">
+                  {isDirty ? (
+                    <span className="editor-tab-dirty" aria-label="未保存" />
+                  ) : null}
                   <button
                     type="button"
                     className="editor-tab-close"
@@ -266,77 +345,183 @@ export function EditorPane({
                     aria-label={`关闭 ${tab.path}`}
                     onClick={() => onRequestCloseTabs([tab.path])}
                   >
-                    ×
+                    <TabCloseIcon />
                   </button>
-                </div>
-              );
+                </span>
+              </div>
+            );
           })}
           {activeDiff && !browserTabActive && !databaseTabActive ? (
-            <div className="editor-tab-item active">
-              <span className="editor-tab-button editor-tab-label">
-                diff: {fileName(activeDiff.path)}
+            <div
+              className="editor-tab-item closable active"
+              onAuxClick={(event) => {
+                if (event.button === 1) {
+                  event.preventDefault();
+                  onCloseDiff();
+                }
+              }}
+            >
+              <span className="editor-tab-button" title={activeDiff.path}>
+                <span
+                  className={`editor-file-icon editor-file-icon-${fileIconKind(
+                    activeDiff.path,
+                  )}`}
+                  aria-hidden="true"
+                >
+                  {fileIconLabel(activeDiff.path)}
+                </span>
+                <span className="editor-tab-label diff-preview-label">
+                  diff: {activeDiffTabLabel}
+                </span>
               </span>
+              <span className="editor-tab-end">
+                <button
+                  type="button"
+                  className="editor-tab-close"
+                  title="关闭对比"
+                  aria-label="关闭对比"
+                  onClick={onCloseDiff}
+                >
+                  <TabCloseIcon />
+                </button>
+              </span>
+            </div>
+          ) : null}
+          {activeGitDiff ? (
+            <div
+              className={`editor-tab-item closable${
+                !browserTabActive && !databaseTabActive && !activeDiff
+                  ? ' active'
+                  : ''
+              }${gitDiffDirty ? ' dirty' : ''}`}
+              onAuxClick={(event) => {
+                if (event.button === 1) {
+                  event.preventDefault();
+                  onCloseGitDiff();
+                }
+              }}
+            >
               <button
                 type="button"
-                className="editor-tab-close"
-                title="关闭对比"
-                aria-label="关闭对比"
-                onClick={onCloseDiff}
+                className="editor-tab-button"
+                title={activeGitDiff.gitPath}
+                onClick={onSelectGitDiffTab}
               >
-                ×
+                <span
+                  className={`editor-file-icon editor-file-icon-${fileIconKind(
+                    activeGitDiff.path,
+                  )}`}
+                  aria-hidden="true"
+                >
+                  {fileIconLabel(activeGitDiff.path)}
+                </span>
+                <span className="editor-tab-label">
+                  {fileName(activeGitDiff.path)} (
+                  {activeGitDiff.scope === 'staged'
+                    ? '暂存区'
+                    : activeGitDiff.scope === 'conflicted'
+                      ? '冲突'
+                      : activeGitDiff.scope === 'commit'
+                        ? activeGitDiff.commitHash?.slice(0, 7) ?? '提交'
+                        : '工作区'}
+                  )
+                </span>
               </button>
+              <span className="editor-tab-end">
+                {gitDiffDirty ? (
+                  <span className="editor-tab-dirty" aria-label="未保存" />
+                ) : null}
+                <button
+                  type="button"
+                  className="editor-tab-close"
+                  title="关闭 Git 对比"
+                  aria-label="关闭 Git 对比"
+                  onClick={onCloseGitDiff}
+                >
+                  <TabCloseIcon />
+                </button>
+              </span>
             </div>
           ) : null}
           {browserUrl ? (
             <div
-              className={`editor-tab-item${
+              className={`editor-tab-item closable${
                 browserTabActive ? ' active' : ''
               }`}
+              onAuxClick={(event) => {
+                if (event.button === 1) {
+                  event.preventDefault();
+                  onCloseBrowser();
+                }
+              }}
             >
               <button
                 type="button"
                 className="editor-tab-button"
                 onClick={onSelectBrowserTab}
               >
+                <span className="editor-tab-kind-icon">
+                  <BrowserIcon />
+                </span>
                 <span className="editor-tab-label">浏览器</span>
               </button>
-              <button
-                type="button"
-                className="editor-tab-close"
-                title="关闭浏览器"
-                aria-label="关闭浏览器"
-                onClick={onCloseBrowser}
-              >
-                ×
-              </button>
+              <span className="editor-tab-end">
+                <button
+                  type="button"
+                  className="editor-tab-close"
+                  title="关闭浏览器"
+                  aria-label="关闭浏览器"
+                  onClick={onCloseBrowser}
+                >
+                  <TabCloseIcon />
+                </button>
+              </span>
             </div>
           ) : null}
           {databaseOpen ? (
             <div
-              className={`editor-tab-item${databaseTabActive ? ' active' : ''}`}
+              className={`editor-tab-item closable${databaseTabActive ? ' active' : ''}`}
+              onAuxClick={(event) => {
+                if (event.button === 1) {
+                  event.preventDefault();
+                  onCloseDatabase();
+                }
+              }}
             >
               <button
                 type="button"
                 className="editor-tab-button"
                 onClick={onSelectDatabaseTab}
               >
+                <span className="editor-tab-kind-icon">
+                  <DatabaseIcon />
+                </span>
                 <span className="editor-tab-label">数据库</span>
               </button>
-              <button
-                type="button"
-                className="editor-tab-close"
-                title="关闭数据库"
-                aria-label="关闭数据库"
-                onClick={onCloseDatabase}
-              >
-                ×
-              </button>
+              <span className="editor-tab-end">
+                <button
+                  type="button"
+                  className="editor-tab-close"
+                  title="关闭数据库"
+                  aria-label="关闭数据库"
+                  onClick={onCloseDatabase}
+                >
+                  <TabCloseIcon />
+                </button>
+              </span>
             </div>
           ) : null}
-          {!editorTabs.length && !activeDiff && !browserUrl && !databaseOpen ? (
+          {!editorTabs.length &&
+          !activeDiff &&
+          !activeGitDiff &&
+          !browserUrl &&
+          !databaseOpen ? (
             <div className="editor-tab-item active">
-              <span className="editor-tab-button editor-tab-label">
-                欢迎
+              <span className="editor-tab-button">
+                <span className="editor-tab-kind-icon">
+                  <WelcomeIcon />
+                </span>
+                <span className="editor-tab-label">欢迎</span>
               </span>
             </div>
           ) : null}
@@ -348,6 +533,22 @@ export function EditorPane({
             onMouseDown={(event) => event.stopPropagation()}
             onContextMenu={(event) => event.preventDefault()}
           >
+            {onOpenFileInBrowser &&
+            isBrowserPreviewableFile(tabContextMenu.path) ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetPath = tabContextMenu.path;
+                    onTabContextMenu(null);
+                    onOpenFileInBrowser(targetPath);
+                  }}
+                >
+                  在内置浏览器中打开
+                </button>
+                <div className="context-menu-separator" />
+              </>
+            ) : null}
             <button
               type="button"
               onClick={() => {
@@ -392,7 +593,12 @@ export function EditorPane({
         {databaseOpen && databaseTabActive ? (
           <DatabasePanel />
         ) : browserUrl && browserTabActive ? (
-          <BrowserPanel initialUrl={browserUrl} onClose={onCloseBrowser} />
+          <BrowserPanel
+            initialUrl={browserUrl}
+            preview={browserPreview}
+            onReloadPreview={onReloadBrowserPreview}
+            onClose={onCloseBrowser}
+          />
         ) : (
           <>
             {streamingEditPath ? (
@@ -404,16 +610,76 @@ export function EditorPane({
             {activeDiff ? (
               <DiffView
                 change={activeDiff}
+                changesList={activeDiffList}
+                onSelectChange={onSelectDiff}
                 onApply={(content) => onApplyDiff?.(activeDiff.path, content)}
                 onRevert={onRevertDiff}
+                onOpenFile={onOpenFileFromDiff}
               />
+            ) : activeGitDiff ? (
+              <GitDiffEditor
+                key={`${activeGitDiff.scope}:${activeGitDiff.commitHash ?? ''}:${activeGitDiff.gitPath}`}
+                ref={gitDiffRef}
+                diff={activeGitDiff}
+                busy={gitDiffBusy}
+                onDirtyChange={onGitDiffDirtyChange}
+                onSave={onSaveGitDiff}
+                onStage={onStageGitDiff}
+                onUnstage={onUnstageGitDiff}
+                onOpenFile={onOpenFileFromGitDiff}
+              />
+            ) : activeFile && activeTab?.missingError ? (
+              <div className="editor-missing">
+                <svg
+                  className="editor-missing-icon"
+                  viewBox="0 0 24 24"
+                  width="32"
+                  height="32"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                  <path d="M14 2v6h6" />
+                  <path d="m9.5 12.5 5 5M14.5 12.5l-5 5" />
+                </svg>
+                <div className="editor-missing-title">文件不存在或已被移动</div>
+                <div className="editor-missing-path">{activeFile}</div>
+                <div className="editor-missing-desc">
+                  {activeTab.missingError}
+                </div>
+                <div className="editor-missing-actions">
+                  {onRetryOpenFile ? (
+                    <button
+                      type="button"
+                      className="editor-missing-btn primary"
+                      onClick={() => onRetryOpenFile(activeFile)}
+                    >
+                      重试
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="editor-missing-btn"
+                    onClick={() => onRequestCloseTabs([activeFile])}
+                  >
+                    关闭标签
+                  </button>
+                </div>
+              </div>
             ) : activeFile ? (
               <CodeEditor
                 ref={editorRef}
                 path={activeFile}
                 value={fileContent}
+                gitHeadContent={activeFileGitHead}
                 onChange={onEditorChange}
                 onAskAI={onAskAI}
+                onOpenInBrowser={onOpenFileInBrowser}
+                onStatusChange={setEditorStatus}
               />
             ) : (
               <Welcome onOpenDemo={onOpenDemoWorkspace} />
@@ -435,6 +701,90 @@ export function EditorPane({
           />
         </>
       ) : null}
+      <footer className="editor-statusbar" aria-label="编辑器状态栏">
+        <div className="editor-statusbar-left">
+          {gitBranch ? (
+            <button
+              type="button"
+              className="editor-statusbar-btn"
+              title="打开源代码管理"
+              onClick={onOpenGitView}
+            >
+              <svg
+                viewBox="0 0 16 16"
+                width="12"
+                height="12"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="4.5" cy="3.5" r="1.5" />
+                <circle cx="4.5" cy="12.5" r="1.5" />
+                <circle cx="11.5" cy="5.5" r="1.5" />
+                <path d="M4.5 5v6M11.5 7A4 4 0 0 1 7.5 11H6" />
+              </svg>
+              <span>{gitBranch}</span>
+            </button>
+          ) : null}
+        </div>
+        <div className="editor-statusbar-right">
+          {activeFile &&
+          !activeTab?.missingError &&
+          !activeDiff &&
+          !activeGitDiff &&
+          !browserTabActive &&
+          !databaseTabActive &&
+          editorStatus ? (
+            <>
+              <span className="editor-statusbar-item">
+                行 {editorStatus.line}, 列 {editorStatus.column}
+              </span>
+              <span className="editor-statusbar-item">UTF-8</span>
+              <span className="editor-statusbar-item">
+                {languageDisplayName(editorStatus.language)}
+              </span>
+              <span className="editor-statusbar-item">
+                {editorStatus.insertSpaces
+                  ? `空格: ${editorStatus.tabSize}`
+                  : `Tab: ${editorStatus.tabSize}`}
+              </span>
+            </>
+          ) : activeDiff &&
+            !browserTabActive &&
+            !databaseTabActive &&
+            activeDiffCounts ? (
+            <>
+              <span className="editor-statusbar-item diff-stat-status">
+                <span className="changes-added">+{activeDiffCounts.added}</span>{' '}
+                <span className="changes-deleted">
+                  -{activeDiffCounts.deleted}
+                </span>
+              </span>
+              <span className="editor-statusbar-item">UTF-8</span>
+              <span className="editor-statusbar-item">
+                {languageDisplayName(languageFor(activeDiff.path))}
+              </span>
+              <span className="editor-statusbar-item">
+                {changeTitle(activeDiff.kind)}
+              </span>
+            </>
+          ) : activeGitDiff &&
+            !browserTabActive &&
+            !databaseTabActive &&
+            !activeDiff ? (
+            <>
+              <span className="editor-statusbar-item">UTF-8</span>
+              <span className="editor-statusbar-item">
+                {languageDisplayName(languageFor(activeGitDiff.path))}
+              </span>
+              <span className="editor-statusbar-item">Git Diff</span>
+            </>
+          ) : null}
+        </div>
+      </footer>
     </main>
   );
 }

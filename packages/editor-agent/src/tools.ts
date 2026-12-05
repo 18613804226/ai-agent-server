@@ -1303,11 +1303,21 @@ function buildChildren(
   relPrefix: string,
   depth: number,
   maxDepth: number,
+  budget?: { remaining: number },
 ): WorkspaceNode[] {
   if (depth >= maxDepth || !existsSync(abs)) return [];
+  if (budget && budget.remaining <= 0) return [];
+  let entries;
+  try {
+    entries = readdirSync(abs, { withFileTypes: true });
+  } catch {
+    return [];
+  }
   const nodes: WorkspaceNode[] = [];
-  for (const entry of readdirSync(abs, { withFileTypes: true })) {
+  for (const entry of entries) {
+    if (budget && budget.remaining <= 0) break;
     if (IGNORE_DIRS.has(entry.name)) continue;
+    if (budget) budget.remaining -= 1;
     const childAbs = join(abs, entry.name);
     const childRel = `${relPrefix}/${entry.name}`;
     if (entry.isDirectory()) {
@@ -1315,7 +1325,7 @@ function buildChildren(
         name: entry.name,
         type: 'dir',
         path: childRel,
-        children: buildChildren(childAbs, childRel, depth + 1, maxDepth),
+        children: buildChildren(childAbs, childRel, depth + 1, maxDepth, budget),
       });
     } else if (entry.isFile()) {
       nodes.push({ name: entry.name, type: 'file', path: childRel });
@@ -1331,19 +1341,20 @@ export function buildWorkspaceTree(
   rootsInput: WorkspaceRootsInput,
   relativePath = '',
   depth = 0,
-  maxDepth = 4,
+  maxDepth = 8,
 ): WorkspaceNode[] {
   const roots = normalizeRoots(rootsInput);
+  const budget = { remaining: 5000 };
   if (!relativePath) {
     return roots.map((root) => ({
       name: root.name,
       type: 'dir' as const,
       path: root.name,
-      children: buildChildren(root.path, root.name, depth + 1, maxDepth),
+      children: buildChildren(root.path, root.name, depth + 1, maxDepth, budget),
     }));
   }
   const abs = resolveInRoots(roots, relativePath);
-  return buildChildren(abs, relativePath, depth, maxDepth);
+  return buildChildren(abs, relativePath, depth, maxDepth, budget);
 }
 
 /** 写入工作区内某个文件（越界拒绝，自动创建父目录） */

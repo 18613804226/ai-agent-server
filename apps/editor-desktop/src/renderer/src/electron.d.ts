@@ -8,7 +8,19 @@ import type {
   ProviderStatus,
 } from './mode/types';
 import type { DatabaseSchema } from '@repo/editor-agent';
-import type { GitDiffResult, GitStatusResult } from '../../shared/git';
+import type {
+  GitActionResult,
+  GitBranchesResult,
+  GitCommitFilesResult,
+  GitDiffResult,
+  GitDiffScope,
+  GitFileDiffContent,
+  GitFileHeadResult,
+  GitGenerateCommitResult,
+  GitLogResult,
+  GitStashListResult,
+  GitStatusResult,
+} from '../../shared/git';
 
 export {};
 
@@ -40,8 +52,16 @@ export interface RunStateInfo {
 declare global {
   interface Window {
     electron: {
+      platform?: string;
       setTheme(theme: 'light' | 'dark'): void;
       versions: { node: string; chrome: string; electron: string };
+      window?: {
+        minimize(): Promise<void>;
+        toggleMaximize(): Promise<boolean>;
+        close(): Promise<void>;
+        isMaximized(): Promise<boolean>;
+        onMaximizedChange(cb: (maximized: boolean) => void): () => void;
+      };
       config: {
         get(): Promise<AppConfig>;
         set(next: AppConfig): Promise<AppConfig>;
@@ -66,6 +86,7 @@ declare global {
         root(): Promise<string | null>;
         tree(): Promise<{ root: string; nodes: unknown[] }>;
         read(path: string): Promise<{ path: string; content: string }>;
+        fileUrl(path: string): Promise<{ url: string }>;
         write(path: string, content: string): Promise<{ ok: boolean }>;
         createFile(path: string): Promise<{ ok: boolean }>;
         createDir(path: string): Promise<{ ok: boolean }>;
@@ -80,6 +101,56 @@ declare global {
           staged?: boolean;
           untracked?: boolean;
         }): Promise<GitDiffResult>;
+        diffContent(input: {
+          gitPath: string;
+          origPath?: string;
+          scope: GitDiffScope;
+        }): Promise<GitFileDiffContent>;
+        stage(paths?: string[]): Promise<GitActionResult>;
+        unstage(paths?: string[]): Promise<GitActionResult>;
+        discard(
+          entries: Array<{ gitPath: string; untracked?: boolean }>,
+        ): Promise<GitActionResult>;
+        commit(input: {
+          message: string;
+          amend?: boolean;
+          stageAll?: boolean;
+        }): Promise<GitActionResult>;
+        undoLastCommit(): Promise<GitActionResult>;
+        branches(): Promise<GitBranchesResult>;
+        checkout(input: {
+          name: string;
+          remote?: boolean;
+        }): Promise<GitActionResult>;
+        createBranch(input: {
+          name: string;
+          checkout?: boolean;
+          startPoint?: string;
+        }): Promise<GitActionResult>;
+        fetch(): Promise<GitActionResult>;
+        pull(): Promise<GitActionResult>;
+        push(): Promise<GitActionResult>;
+        sync(): Promise<GitActionResult>;
+        generateCommitMessage(): Promise<GitGenerateCommitResult>;
+        fileHead(path: string): Promise<GitFileHeadResult>;
+        log(limit?: number): Promise<GitLogResult>;
+        commitFiles(hash: string): Promise<GitCommitFilesResult>;
+        commitDiffContent(input: {
+          hash: string;
+          gitPath: string;
+          origPath?: string;
+        }): Promise<GitFileDiffContent>;
+        stashList(): Promise<GitStashListResult>;
+        stashSave(input?: {
+          message?: string;
+          includeUntracked?: boolean;
+        }): Promise<GitActionResult>;
+        stashApply(input: {
+          ref: string;
+          pop?: boolean;
+        }): Promise<GitActionResult>;
+        stashDrop(ref: string): Promise<GitActionResult>;
+        onChanged(cb: () => void): () => void;
       };
       terminal: {
         cwd(): Promise<string>;

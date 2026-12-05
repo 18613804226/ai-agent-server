@@ -9,6 +9,8 @@ import {
 import * as monaco from 'monaco-editor';
 import { useTheme } from '../theme/ThemeContext';
 import { diffLines } from '../diff';
+import { isBrowserPreviewableFile } from '../fileIcons';
+import { computeGutterChanges } from '../gitGutter';
 import type { FileEdit } from '../mode/types';
 
 export interface CodeEditorHandle {
@@ -18,14 +20,25 @@ export interface CodeEditorHandle {
   getSelection: () => string;
 }
 
+export interface EditorStatusInfo {
+  line: number;
+  column: number;
+  language: string;
+  insertSpaces: boolean;
+  tabSize: number;
+}
+
 interface CodeEditorProps {
   path: string;
   value: string;
+  gitHeadContent?: string | null;
   onChange?: (value: string) => void;
   onAskAI?: (path: string, selection?: string) => void;
+  onOpenInBrowser?: (path: string) => void;
+  onStatusChange?: (status: EditorStatusInfo) => void;
 }
 
-function languageFor(path: string): string {
+export function languageFor(path: string): string {
   const name = path.split(/[\\/]/).pop()?.toLowerCase() ?? '';
   const ext = name.includes('.') ? name.split('.').pop()!.toLowerCase() : '';
   // 无扩展名或 Dockerfile.* 变体
@@ -154,13 +167,29 @@ const normalizeEol = (s: string): string => s.replace(/\r\n/g, '\n');
  * - 并发编辑通过 promise 队列串行化
  */
 export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
-  ({ path, value, onChange, onAskAI }, ref) => {
+  (
+    {
+      path,
+      value,
+      gitHeadContent = null,
+      onChange,
+      onAskAI,
+      onOpenInBrowser,
+      onStatusChange,
+    },
+    ref,
+  ) => {
     const host = useRef<HTMLDivElement>(null);
     const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
     const modelRef = useRef<monaco.editor.ITextModel | null>(null);
     const onChangeRef = useRef(onChange);
     const onAskAIRef = useRef(onAskAI);
+    const onOpenInBrowserRef = useRef(onOpenInBrowser);
+    const onStatusChangeRef = useRef(onStatusChange);
     const valueRef = useRef(value);
+    const gitHeadRef = useRef<string | null>(gitHeadContent);
+    const gutterDecorationsRef = useRef<string[]>([]);
+    const gutterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const streamingRef = useRef(false);
     /** 流式编辑队列：保证多个 file_edit 串行执行，不互相覆盖 */
     const queueRef = useRef<Promise<void>>(Promise.resolve());
@@ -169,7 +198,80 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
 
     onChangeRef.current = onChange;
     onAskAIRef.current = onAskAI;
+    onOpenInBrowserRef.current = onOpenInBrowser;
+    onStatusChangeRef.current = onStatusChange;
     valueRef.current = value;
+    gitHeadRef.current = gitHeadContent;
+
+    const applyGutterDecorations = () => {
+      const editor = editorRef.current;
+      const model = modelRef.current;
+      if (!editor || !model || streamingRef.current) return;
+      const head = gitHeadRef.current;
+      if (head == null) {
+        if (gutterDecorationsRef.current.length) {
+          gutterDecorationsRef.current = editor.deltaDecorations(
+            gutterDecorationsRef.current,
+            [],
+          );
+        }
+        return;
+      }
+
+      const changes = computeGutterChanges(head, model.getValue());
+      const next: monaco.editor.IModelDeltaDecoration[] = changes.map((c) => {
+        if (c.kind === 'added') {
+          return {
+            range: new monaco.Range(c.startLine, 1, c.endLine, 1),
+            options: {
+              isWholeLine: true,
+              linesDecorationsClassName: 'git-gutter-added',
+              overviewRuler: {
+                color: '#3fb950',
+                position: monaco.editor.OverviewRulerLane.Left,
+              },
+            },
+          };
+        }
+        if (c.kind === 'modified') {
+          return {
+            range: new monaco.Range(c.startLine, 1, c.endLine, 1),
+            options: {
+              isWholeLine: true,
+              linesDecorationsClassName: 'git-gutter-modified',
+              overviewRuler: {
+                color: '#58a6ff',
+                position: monaco.editor.OverviewRulerLane.Left,
+              },
+            },
+          };
+        }
+        return {
+          range: new monaco.Range(c.startLine, 1, c.endLine, 1),
+          options: {
+            isWholeLine: true,
+            linesDecorationsClassName: 'git-gutter-deleted',
+            overviewRuler: {
+              color: '#f85149',
+              position: monaco.editor.OverviewRulerLane.Left,
+            },
+          },
+        };
+      });
+
+      gutterDecorationsRef.current = editor.deltaDecorations(
+        gutterDecorationsRef.current,
+        next,
+      );
+    };
+
+    const scheduleGutterUpdate = () => {
+      if (gutterTimerRef.current) clearTimeout(gutterTimerRef.current);
+      gutterTimerRef.current = setTimeout(() => {
+        gutterTimerRef.current = null;
+        applyGutterDecorations();
+      }, 200);
+    };
 
     // 与 ThemeProvider 同在 layout effect 批次里执行，浏览器绘制前完成换肤；
     // 只换配色、不重建编辑器（会丢光标、选区与撤销栈）
@@ -187,8 +289,10 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
         model,
         theme: theme === 'light' ? 'vs' : 'vs-dark',
         automaticLayout: true,
-        fontFamily: "'Cascadia Code', 'JetBrains Mono', 'Fira Code', Consolas, monospace",
-        fontSize: 13,
+        fontFamily:
+          "'JetBrains Mono', 'Cascadia Code', 'Fira Code', Consolas, 'Microsoft YaHei UI', monospace",
+        fontSize: 14,
+        lineHeight: 22,
         minimap: { enabled: false },
         scrollbar: {
           vertical: 'visible',
@@ -198,7 +302,14 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
           useShadows: false,
         },
         wordWrap: 'on',
-        renderWhitespace: 'boundary',
+        unicodeHighlight: {
+          ambiguousCharacters: false,
+          nonBasicASCII: false,
+        },
+        renderWhitespace: 'selection',
+        guides: { indentation: true },
+        scrollBeyondLastLine: false,
+        smoothScrolling: true,
         padding: { top: 12 },
         lineNumbers: 'on',
         folding: true,
@@ -208,11 +319,30 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
       });
       editorRef.current = editor;
 
+      const emitStatus = () => {
+        const pos = editor.getPosition();
+        const opts = model.getOptions();
+        onStatusChangeRef.current?.({
+          line: pos?.lineNumber ?? 1,
+          column: pos?.column ?? 1,
+          language: model.getLanguageId(),
+          insertSpaces: opts.insertSpaces,
+          tabSize: opts.tabSize,
+        });
+      };
+
+      emitStatus();
+      const cursorSub = editor.onDidChangeCursorPosition(emitStatus);
+      const optionsSub = model.onDidChangeOptions(emitStatus);
+
       editor.onDidChangeModelContent(() => {
         // 动画期间不向外报变更，避免父组件刷新覆盖
         if (streamingRef.current) return;
         onChangeRef.current?.(model.getValue());
+        scheduleGutterUpdate();
       });
+
+      applyGutterDecorations();
 
       editor.addAction({
         id: 'editor.askAI',
@@ -229,7 +359,26 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
         },
       });
 
+      if (isBrowserPreviewableFile(path)) {
+        editor.addAction({
+          id: 'editor.openInBrowser',
+          label: '在内置浏览器中打开',
+          contextMenuGroupId: 'navigation',
+          contextMenuOrder: 1.6,
+          run: () => {
+            onOpenInBrowserRef.current?.(path);
+          },
+        });
+      }
+
       return () => {
+        cursorSub.dispose();
+        optionsSub.dispose();
+        if (gutterTimerRef.current) {
+          clearTimeout(gutterTimerRef.current);
+          gutterTimerRef.current = null;
+        }
+        gutterDecorationsRef.current = [];
         editor.dispose();
         model.dispose();
       };
@@ -246,8 +395,13 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
       if (!model) return;
       if (model.getValue() !== value) {
         model.setValue(value);
+        scheduleGutterUpdate();
       }
     }, [value]);
+
+    useEffect(() => {
+      applyGutterDecorations();
+    }, [gitHeadContent]);
 
     /**
      * 单次流式编辑：先显示 before，再按 diff 顺序逐行增删。
@@ -414,6 +568,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
       } finally {
         streamingRef.current = false;
         setStreaming(false);
+        applyGutterDecorations();
       }
     };
 

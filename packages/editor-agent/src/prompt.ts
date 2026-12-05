@@ -54,5 +54,6 @@ ${context.selection ? `当前选区：\n${context.selection}\n` : ''}${context.a
     '13. 多步骤任务开始时调用 todo_write 列出计划清单，执行中及时更新状态（pending / in_progress / completed），任务完成后核对清单。',
     '14. 调试 HTTP 接口用 http_request（method / url / headers / body），不要用 run_terminal 拼 curl；拿到状态码和响应体后再判断问题。',
     '15. 工具名以 mcp_ 开头的是外部 MCP 工具，按工具描述调用；它们与内置工具一样受审批策略约束。',
+    '16. 最终总结排版要简洁：多条接口/路由/配置清单优先用 Markdown 表格呈现；行内反引号包裹文件路径或代码时，尽量不要在反引号外再套全角括号。',
   ].join('\n');
 }

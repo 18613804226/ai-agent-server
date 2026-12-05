@@ -24,6 +24,7 @@ export interface EditorTab {
   path: string;
   content: string;
   savedContent: string;
+  missingError?: string;
 }
 
 export interface AgentBackend {
@@ -31,19 +32,23 @@ export interface AgentBackend {
   workspace: WorkspaceProvider;
 }
 
-interface PendingApproval {
+export interface PendingApproval {
   id: string;
   toolName: string;
   args: Record<string, unknown>;
   preview?: ApprovalPreview[];
+  startedAt: number;
+  timeoutMs: number;
 }
 
 /** 澄清请求（ask_user）：等待用户点选选项或自定义输入 */
-interface PendingClarification {
+export interface PendingClarification {
   id: string;
   question: string;
   options: string[];
   allowCustom: boolean;
+  startedAt: number;
+  timeoutMs: number;
 }
 
 interface UseAgentRunDeps {
@@ -152,7 +157,13 @@ export function useAgentRun(deps: UseAgentRunDeps) {
           toolName: ev.toolName ?? '',
           args: ev.args ?? {},
           preview: ev.preview,
+          startedAt: Date.now(),
+          timeoutMs: ev.timeoutMs ?? 60_000,
         });
+        return;
+      }
+      if (ev.type === 'approval_timeout') {
+        setPendingApproval((prev) => (prev?.id === ev.id ? null : prev));
         return;
       }
       if (ev.type === 'clarification_request') {
@@ -163,7 +174,31 @@ export function useAgentRun(deps: UseAgentRunDeps) {
             ? ev.options.map((o) => String(o))
             : [],
           allowCustom: ev.allowCustom !== false,
+          startedAt: Date.now(),
+          timeoutMs: ev.timeoutMs ?? 60_000,
         });
+        return;
+      }
+      if (ev.type === 'clarification_timeout') {
+        setPendingClarification((prev) => (prev?.id === ev.id ? null : prev));
+        updateSession((prev) => ({
+          messages: prev.messages.map((msg) => {
+            if (msg.id !== assistantId || !msg.events?.length) return msg;
+            const nextEvents = [...msg.events];
+            for (let i = nextEvents.length - 1; i >= 0; i--) {
+              const item = nextEvents[i];
+              if (
+                item.type === 'tool_call' &&
+                item.name === 'ask_user' &&
+                item.result === undefined
+              ) {
+                nextEvents[i] = { ...item, timedOut: true };
+                break;
+              }
+            }
+            return { ...msg, events: nextEvents };
+          }),
+        }));
         return;
       }
       if (ev.type === 'todo_list' && Array.isArray(ev.todos)) {
@@ -259,19 +294,42 @@ export function useAgentRun(deps: UseAgentRunDeps) {
           }
         })();
       }
+      const now = Date.now();
+      let resolvedAskUser = false;
       updateSession((prev) => ({
         messages: prev.messages.map((msg) => {
           if (msg.id !== assistantId) return msg;
           switch (ev.type) {
-            case 'thought':
+            case 'thought': {
+              const existing = msg.events ?? [];
+              const last = existing[existing.length - 1];
+              const nextEvents =
+                last?.type === 'thought'
+                  ? [
+                      ...existing.slice(0, -1),
+                      {
+                        ...last,
+                        content: last.content + (ev.content ?? ''),
+                        durationMs: last.startedAt
+                          ? Math.max(0, now - last.startedAt)
+                          : last.durationMs,
+                      },
+                    ]
+                  : [
+                      ...existing,
+                      {
+                        type: 'thought' as const,
+                        content: ev.content ?? '',
+                        startedAt: now,
+                        durationMs: 0,
+                      },
+                    ];
               return {
                 ...msg,
                 thought: (msg.thought ?? '') + (ev.content ?? ''),
-                events: [
-                  ...(msg.events ?? []),
-                  { type: 'thought', content: ev.content ?? '' },
-                ],
+                events: nextEvents,
               };
+            }
             case 'content':
               return {
                 ...msg,
@@ -291,17 +349,24 @@ export function useAgentRun(deps: UseAgentRunDeps) {
                     name: ev.name ?? '',
                     args: ev.args ?? {},
                     index: ev.index ?? 0,
+                    startedAt: now,
                   },
                 ],
               };
             case 'tool_result':
               return {
                 ...msg,
-                events: (msg.events ?? []).map((e) =>
-                  e.type === 'tool_call' && e.index === ev.index
-                    ? { ...e, result: ev.result }
-                    : e,
-                ),
+                events: (msg.events ?? []).map((e) => {
+                  if (e.type !== 'tool_call' || e.index !== ev.index) return e;
+                  if (e.name === 'ask_user') resolvedAskUser = true;
+                  return {
+                    ...e,
+                    result: ev.result,
+                    durationMs: e.startedAt
+                      ? Math.max(0, now - e.startedAt)
+                      : e.durationMs,
+                  };
+                }),
               };
             case 'error':
               return {
@@ -318,6 +383,9 @@ export function useAgentRun(deps: UseAgentRunDeps) {
           }
         }),
       }));
+      if (resolvedAskUser) {
+        setPendingClarification(null);
+      }
     },
     [
       activeFileRef,
@@ -435,6 +503,7 @@ export function useAgentRun(deps: UseAgentRunDeps) {
     } finally {
       setStreaming(false);
       abortRef.current = null;
+      setPendingApproval(null);
       setPendingClarification(null);
       void backend.transport.getRunState?.().then((info) => {
         setRunState(info.state);
@@ -524,6 +593,7 @@ export function useAgentRun(deps: UseAgentRunDeps) {
     } finally {
       setStreaming(false);
       abortRef.current = null;
+      setPendingApproval(null);
       setPendingClarification(null);
       const state = await backend.transport.getRunState?.();
       if (state) {

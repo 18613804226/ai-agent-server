@@ -1,10 +1,52 @@
-import { useEffect, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from 'react';
 import type { WorkspaceNode } from '../mode/types';
+import {
+  fileIconKind,
+  fileIconLabel,
+  isBrowserPreviewableFile,
+} from '../fileIcons';
+import type {
+  GitChangeEntry,
+  GitChangeKind,
+  GitDiffScope,
+} from '../../../shared/git';
+
+const GIT_PRIORITY: Record<GitChangeKind, number> = {
+  conflicted: 6,
+  deleted: 5,
+  modified: 4,
+  renamed: 3,
+  added: 2,
+  untracked: 1,
+};
+
+const GIT_BADGE: Record<GitChangeKind, string> = {
+  added: 'A',
+  modified: 'M',
+  deleted: 'D',
+  renamed: 'R',
+  untracked: 'U',
+  conflicted: '!',
+};
+
+function primaryKindOf(entry: GitChangeEntry): GitChangeKind {
+  if (entry.conflicted) return 'conflicted';
+  return entry.worktreeKind ?? entry.stagedKind ?? entry.kind;
+}
 
 interface Props {
   nodes: WorkspaceNode[];
   activePath: string;
+  gitEntries?: GitChangeEntry[];
   onOpen: (path: string) => void;
+  onOpenInBrowser?: (path: string) => void;
+  onOpenFolder?: () => void;
+  onOpenGitDiff?: (entry: GitChangeEntry, scope: GitDiffScope) => void;
   /** 顶层文件夹的移除回调（多根工作区） */
   onRemoveRoot?: (name: string) => void;
   /** 右键「问 AI」 */
@@ -151,6 +193,8 @@ function ConfirmDialog({
 interface LevelProps extends Props {
   depth: number;
   expanded: Set<string>;
+  fileKindMap: Map<string, GitChangeKind>;
+  dirKindMap: Map<string, GitChangeKind>;
   toggle: (path: string) => void;
   onContextMenu: (
     event: ReactMouseEvent,
@@ -163,6 +207,8 @@ function TreeLevel({
   nodes,
   depth,
   expanded,
+  fileKindMap,
+  dirKindMap,
   toggle,
   activePath,
   onOpen,
@@ -174,6 +220,10 @@ function TreeLevel({
       {sortNodes(nodes).map((node) => {
         const isDir = node.type === 'dir';
         const open = expanded.has(node.path);
+        const gitKind = isDir
+          ? dirKindMap.get(node.path)
+          : fileKindMap.get(node.path);
+
         return (
           <li
             key={node.path}
@@ -195,12 +245,52 @@ function TreeLevel({
                 title={node.path}
               >
                 {isDir ? (
-                  <Chevron open={open} />
+                  <span className="tree-chevron-wrap">
+                    <Chevron open={open} />
+                  </span>
                 ) : (
                   <span className="chevron-spacer" />
                 )}
-                {isDir ? <FolderIcon /> : <FileIcon />}
-                <span className="tree-name">{node.name}</span>
+                {isDir ? (
+                  <FolderIcon />
+                ) : fileIconKind(node.path) !== 'default' ? (
+                  <span
+                    className={`editor-file-icon editor-file-icon-${fileIconKind(
+                      node.path,
+                    )}`}
+                    aria-hidden="true"
+                  >
+                    {fileIconLabel(node.path)}
+                  </span>
+                ) : (
+                  <FileIcon />
+                )}
+                <span
+                  className={`tree-name${
+                    gitKind
+                      ? isDir
+                        ? ` tree-git-dir-${gitKind}`
+                        : ` tree-git-${gitKind}`
+                      : ''
+                  }`}
+                >
+                  {node.name}
+                </span>
+                {gitKind ? (
+                  isDir ? (
+                    <span
+                      className={`tree-git-dot git-dot-${gitKind}`}
+                      aria-hidden
+                    />
+                  ) : (
+                    <span
+                      className={`tree-git-badge git-status-${gitKind}`}
+                      title={gitKind}
+                    >
+                      {GIT_BADGE[gitKind]}
+                    </span>
+                  )
+                ) : null}
               </button>
               {depth === 0 && onRemoveRoot ? (
                 <button
@@ -221,6 +311,8 @@ function TreeLevel({
                 nodes={node.children}
                 depth={depth + 1}
                 expanded={expanded}
+                fileKindMap={fileKindMap}
+                dirKindMap={dirKindMap}
                 toggle={toggle}
                 activePath={activePath}
                 onOpen={onOpen}
@@ -238,7 +330,11 @@ function TreeLevel({
 export function FileTree({
   nodes,
   activePath,
+  gitEntries = [],
   onOpen,
+  onOpenInBrowser,
+  onOpenFolder,
+  onOpenGitDiff,
   onRemoveRoot,
   onAskAI,
   onRefresh,
@@ -253,6 +349,32 @@ export function FileTree({
     isRoot: boolean;
   } | null>(null);
   const [dialog, setDialog] = useState<DialogState>(null);
+
+  const { entryByPath, fileKindMap, dirKindMap } = useMemo(() => {
+    const byPath = new Map<string, GitChangeEntry>();
+    const files = new Map<string, GitChangeKind>();
+    const dirs = new Map<string, GitChangeKind>();
+
+    for (const entry of gitEntries) {
+      byPath.set(entry.path, entry);
+      const kind = primaryKindOf(entry);
+      const prevFile = files.get(entry.path);
+      if (!prevFile || GIT_PRIORITY[kind] > GIT_PRIORITY[prevFile]) {
+        files.set(entry.path, kind);
+      }
+
+      const parts = entry.path.split('/');
+      for (let i = 1; i < parts.length; i++) {
+        const dirPath = parts.slice(0, i).join('/');
+        const prevDir = dirs.get(dirPath);
+        if (!prevDir || GIT_PRIORITY[kind] > GIT_PRIORITY[prevDir]) {
+          dirs.set(dirPath, kind);
+        }
+      }
+    }
+
+    return { entryByPath: byPath, fileKindMap: files, dirKindMap: dirs };
+  }, [gitEntries]);
 
   const toggle = (path: string) =>
     setExpanded((prev) => {
@@ -325,7 +447,20 @@ export function FileTree({
   };
 
   if (!nodes.length) {
-    return <div className="tree-empty">工作区为空</div>;
+    return (
+      <div className="tree-empty">
+        <p>尚未打开工作区文件夹</p>
+        {onOpenFolder ? (
+          <button
+            type="button"
+            className="tree-empty-btn"
+            onClick={onOpenFolder}
+          >
+            打开文件夹
+          </button>
+        ) : null}
+      </div>
+    );
   }
 
   return (
@@ -334,6 +469,8 @@ export function FileTree({
         nodes={nodes}
         depth={0}
         expanded={expanded}
+        fileKindMap={fileKindMap}
+        dirKindMap={dirKindMap}
         toggle={toggle}
         activePath={activePath}
         onOpen={onOpen}
@@ -361,6 +498,35 @@ export function FileTree({
               >
                 打开
               </button>
+              {onOpenInBrowser && isBrowserPreviewableFile(menu.node.path) ? (
+                <button
+                  onClick={() => {
+                    onOpenInBrowser(menu.node.path);
+                    setMenu(null);
+                  }}
+                >
+                  在内置浏览器中打开
+                </button>
+              ) : null}
+              {onOpenGitDiff && entryByPath.has(menu.node.path) ? (
+                <button
+                  onClick={() => {
+                    const entry = entryByPath.get(menu.node.path);
+                    setMenu(null);
+                    if (!entry) return;
+                    onOpenGitDiff(
+                      entry,
+                      entry.conflicted
+                        ? 'conflicted'
+                        : entry.unstaged
+                          ? 'worktree'
+                          : 'staged',
+                    );
+                  }}
+                >
+                  查看 Git 更改
+                </button>
+              ) : null}
               <button
                 onClick={() => {
                   onAskAI?.(menu.node.path);

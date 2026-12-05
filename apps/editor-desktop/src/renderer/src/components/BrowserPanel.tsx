@@ -1,21 +1,44 @@
 import { useEffect, useRef, useState } from 'react';
 
+function buildPreviewSrcDoc(path: string, content: string): string {
+  if (/\.svg$/i.test(path)) {
+    return `<!doctype html><html><body style="margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#fff;">${content}</body></html>`;
+  }
+  return content;
+}
+
 /**
- * 内置浏览器面板：主进程 WebContentsView 嵌入。
- * 用 ResizeObserver 持续同步视图位置，避免黑屏/错位。
+ * 内置浏览器面板：优先使用主进程 WebContentsView 嵌入；
+ * 当热重载下主进程尚未支持 file:// 时，自动降级为沙箱 <iframe srcDoc> 渲染本地 HTML/SVG。
  */
 export function BrowserPanel({
   initialUrl,
+  preview = null,
+  onReloadPreview,
   onClose,
 }: {
   initialUrl: string;
+  preview?: { path: string; html: string } | null;
+  onReloadPreview?: () => void;
   onClose: () => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const tabIdRef = useRef<number | null>(null);
   const [address, setAddress] = useState(initialUrl);
+  const [fallbackToIframe, setFallbackToIframe] = useState(false);
+  const [iframeKey, setIframeKey] = useState(0);
 
   useEffect(() => {
+    setAddress(initialUrl);
+    setFallbackToIframe(false);
+  }, [initialUrl]);
+
+  const useIframe = Boolean(
+    preview && (initialUrl.startsWith('preview://') || fallbackToIframe),
+  );
+
+  useEffect(() => {
+    if (useIframe) return;
     let disposed = false;
 
     const syncBounds = () => {
@@ -32,10 +55,22 @@ export function BrowserPanel({
     };
 
     void window.electron.browser
-      .create(initialUrl)
-      .then((id) => {
+      .create('about:blank')
+      .then(async (id) => {
         if (disposed) {
           void window.electron.browser.close(id);
+          return;
+        }
+        const nav = await window.electron.browser.navigate(id, initialUrl);
+        if (disposed) {
+          void window.electron.browser.close(id);
+          return;
+        }
+        if (!nav?.ok) {
+          void window.electron.browser.close(id);
+          if (preview) {
+            setFallbackToIframe(true);
+          }
           return;
         }
         tabIdRef.current = id;
@@ -43,7 +78,9 @@ export function BrowserPanel({
         requestAnimationFrame(syncBounds);
         setTimeout(syncBounds, 100);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!disposed && preview) setFallbackToIframe(true);
+      });
 
     const ro = new ResizeObserver(syncBounds);
     if (containerRef.current) ro.observe(containerRef.current);
@@ -57,13 +94,24 @@ export function BrowserPanel({
       tabIdRef.current = null;
       if (id != null) void window.electron.browser.close(id);
     };
-  }, [initialUrl]);
+  }, [initialUrl, useIframe, preview]);
 
   const go = () => {
+    if (useIframe) {
+      onReloadPreview?.();
+      setIframeKey((k) => k + 1);
+      return;
+    }
     const id = tabIdRef.current;
     if (id == null) return;
-    if (!/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(address)) return;
-    void window.electron.browser.navigate(id, address);
+    if (
+      !/^(?:https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)|file:\/\/)/i.test(
+        address.trim(),
+      )
+    ) {
+      return;
+    }
+    void window.electron.browser.navigate(id, address.trim());
   };
 
   return (
@@ -95,7 +143,17 @@ export function BrowserPanel({
           ×
         </button>
       </div>
-      <div ref={containerRef} className="browser-container" />
+      {useIframe && preview ? (
+        <iframe
+          key={`${preview.path}-${iframeKey}`}
+          className="browser-iframe"
+          title={preview.path}
+          srcDoc={buildPreviewSrcDoc(preview.path, preview.html)}
+          sandbox="allow-scripts allow-forms allow-modals allow-popups"
+        />
+      ) : (
+        <div ref={containerRef} className="browser-container" />
+      )}
     </div>
   );
 }

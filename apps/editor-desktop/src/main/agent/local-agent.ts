@@ -149,7 +149,10 @@ export class LocalAgent {
         this.pendingClarifications.delete(id);
         resolve(value);
       };
-      timer = setTimeout(() => settle(''), 60_000); // 用户不响应则超时，模型自行继续
+      timer = setTimeout(() => {
+        this.eventSink?.({ type: 'clarification_timeout', id });
+        settle('');
+      }, 60_000); // 用户不响应则超时，模型自行继续
       timer.unref?.();
       this.pendingClarifications.set(id, settle);
       this.eventSink!({
@@ -158,6 +161,7 @@ export class LocalAgent {
         question: context.question,
         options: context.options,
         allowCustom: context.allowCustom,
+        timeoutMs: 60_000,
       });
     });
     return answer;
@@ -263,7 +267,10 @@ export class LocalAgent {
         this.pendingApprovals.delete(id);
         resolve(value);
       };
-      timer = setTimeout(() => settle(false), 60_000); // 用户不响应则超时拒绝
+      timer = setTimeout(() => {
+        this.eventSink?.({ type: 'approval_timeout', id });
+        settle(false);
+      }, 60_000); // 用户不响应则超时拒绝
       timer.unref?.();
       this.pendingApprovals.set(id, settle);
       this.eventSink!({
@@ -271,6 +278,7 @@ export class LocalAgent {
         id,
         toolName: context.toolName,
         args: context.args,
+        timeoutMs: 60_000,
         preview: previewApproval(
           this.workspaceRoots,
           context.toolName,
@@ -296,7 +304,9 @@ export class LocalAgent {
           : [],
         allowCustom: args.allowCustom !== false,
       });
-      return `用户的选择：${answer}`;
+      return answer
+        ? `用户的选择：${answer}`
+        : '（用户未响应，超时已按默认执行）';
     }
     const agent = this.ensureAgent();
     const tool = agent.tools.find(

@@ -1,0 +1,336 @@
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ---------- theme tokens：把散落的历史硬编码收口到变量 ----------
+   放在文件末尾，用与前面相同的选择器优先级覆盖字面量。暗色变量值与原值一致，
+   默认外观零变化；切到 light 时只需换 :root[data-theme='light'] 的变量值。 */
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+}
+::selection {
+  color: var(--text-strong);
+  background: var(--selection-bg);
+}
+
+.topbar { background: var(--bg-topbar); }
+.brand { color: var(--text-strong); }
+.mode-switch { background: var(--bg-mode-switch); }
+.ghost:hover { border-color: var(--border-strong); }
+.model-select:hover { border-color: var(--border-strong); }
+.banner {
+  background: var(--banner-bg);
+  color: var(--banner-text);
+  border-bottom-color: var(--banner-border);
+}
+
+.sidebar-title { color: var(--text-label); background: var(--bg-side); }
+.sidebar-root { background: var(--bg-side); }
+.editor-tabbar { background: var(--bg-tabbar); }
+.changes-undo { border-color: var(--border-strong); }
+.approval-option:hover { border-color: var(--border-strong); }
+
+.session-tab-close:hover,
+.session-tab-new:hover,
+.terminal-tab-close:hover { color: var(--text-strong); }
+
+.msg {
+  border-color: var(--msg-border);
+  box-shadow: 0 2px 8px var(--msg-shadow);
+}
+.msg-user { background: var(--bg-user-msg); }
+.msg-assistant { background: var(--bg-assistant-msg); }
+.thought {
+  border-left-color: var(--border-thought);
+  background: var(--bg-thought);
+}
+.thought-head { color: var(--thought-accent); }
+
+.markdown code { background: var(--code-inline-bg); }
+.markdown pre { background: var(--bg-code); }
+.markdown th { background: var(--table-head-bg); }
+.markdown a { color: var(--link); }
+
+.composer-wrap { background: var(--bg-input-wrap); }
+.composer { border-color: var(--border-soft); background: var(--bg-input); }
+.composer:focus-within { background: var(--bg-input-focus); }
+.icon-btn { color: var(--text-icon); }
+.icon-btn:hover { color: var(--text-strong); }
+
+.modal,
+.approval-modal {
+  background: var(--bg-modal);
+  border-color: var(--border-strong);
+  box-shadow: 0 20px 60px var(--shadow);
+}
+
+.terminal { background: var(--bg-terminal); }
+.terminal-header { background: var(--bg-code); }
+.terminal-tab.active { background: var(--bg-terminal-tab-active); }
+
+/* 亮色下白色半透明描边几乎看不见，统一换成实色变量 */
+:root[data-theme='light'] .msg-meta-bottom {
+  border-top-color: var(--border);
+}
+:root[data-theme='light'] .terminal,
+:root[data-theme='light'] .term-line.out {
+  color: var(--text);
+}
+:root[data-theme='light'] .term-cmd-text,
+:root[data-theme='light'] .term-prompt input {
+  color: var(--text-strong);
+}
+:root[data-theme='light'] .term-ps-path {
+  color: #0f7a6a;
+}
+:root[data-theme='light'] .term-line.err {
+  color: #b4232f;
+}
+:root[data-theme='light'] .terminal-running-pill {
+  color: #0f7a6a;
+  background: rgba(15, 122, 106, 0.1);
+  border-color: rgba(15, 122, 106, 0.25);
+}
+:root[data-theme='light'] .terminal-tab-dot,
+:root[data-theme='light'] .terminal-running-dot {
+  background: #0f7a6a;
+}
+:root[data-theme='light'] .terminal-action-btn.danger {
+  color: #dc2626;
+}
+:root[data-theme='light'] .terminal-action-btn.danger:hover {
+  background: rgba(220, 38, 38, 0.1);
+  border-color: rgba(220, 38, 38, 0.28);
+  color: #b91c1c;
+}
+
+/* 顶栏主题切换纯图标按钮 */
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 7px;
+  flex: none;
+}
+
+.theme-toggle svg {
+  flex: none;
+}
+
+/* ---------- light theme：补齐仍写死颜色的历史规则 ----------
+   上面的收口块把主要区域改成了变量引用，但还有一批规则直接写了颜色字面量
+   （浅灰字 + 深色面板底），亮色下会变成「白底浅字 / 深色条」。以下只在
+   data-theme='light' 下按语义批量改写，暗色完全不受影响。 */
+
+/* 深色面板底 → 浅色面板 */
+:root[data-theme='light'] .editor-tabbar,
+:root[data-theme='light'] .diff-pane-title,
+:root[data-theme='light'] .diff-hunk-head,
+:root[data-theme='light'] .browser-toolbar,
+:root[data-theme='light'] .quickopen input {
+  background: var(--bg-tabbar);
+}
+
+:root[data-theme='light'] .context-menu,
+:root[data-theme='light'] .mention-picker,
+:root[data-theme='light'] .model-menu,
+:root[data-theme='light'] .quickopen,
+:root[data-theme='light'] .browser-toolbar button,
+:root[data-theme='light'] .switch-slider,
+:root[data-theme='light'] .resume-banner button,
+:root[data-theme='light'] .approval-actions button,
+:root[data-theme='light'] .provider-list li {
+  background: var(--surface-raised);
+}
+
+:root[data-theme='light'] .welcome blockquote,
+:root[data-theme='light'] .welcome pre,
+:root[data-theme='light'] .tool-result pre,
+:root[data-theme='light'] .mention-chip {
+  background: var(--bg-code);
+}
+
+/* 白底上的浅灰 / 白色文字 → 深色文字 */
+:root[data-theme='light'] .root-remove:hover,
+:root[data-theme='light'] .context-menu button,
+:root[data-theme='light'] .context-menu button:hover,
+:root[data-theme='light'] .confirm-message,
+:root[data-theme='light'] .tree-row,
+:root[data-theme='light'] .tree-row.active,
+:root[data-theme='light'] .tree-row.dir,
+:root[data-theme='light'] .changes-row,
+:root[data-theme='light'] .tool-activity-head,
+:root[data-theme='light'] .tool-result pre,
+:root[data-theme='light'] .diff-same,
+:root[data-theme='light'] .diff-row.same,
+:root[data-theme='light'] .diff-pane-title,
+:root[data-theme='light'] .thought-toggle,
+:root[data-theme='light'] .thought-body,
+:root[data-theme='light'] .message-copy:hover,
+:root[data-theme='light'] .mention-picker button,
+:root[data-theme='light'] .mention-picker button.active,
+:root[data-theme='light'] .mention-picker button:hover,
+:root[data-theme='light'] .mention-chip,
+:root[data-theme='light'] .chip,
+:root[data-theme='light'] .model-menu-title,
+:root[data-theme='light'] .model-menu-item,
+:root[data-theme='light'] .model-menu-item:hover,
+:root[data-theme='light'] .model-menu-item.active,
+:root[data-theme='light'] .settings-section h4,
+:root[data-theme='light'] .modal-close:hover,
+:root[data-theme='light'] .welcome,
+:root[data-theme='light'] .welcome h1,
+:root[data-theme='light'] .welcome h2,
+:root[data-theme='light'] .welcome h3,
+:root[data-theme='light'] .welcome pre code,
+:root[data-theme='light'] .welcome th,
+:root[data-theme='light'] .quickopen-list button,
+:root[data-theme='light'] .quickopen-list button.active,
+:root[data-theme='light'] .quickopen-list button:hover,
+:root[data-theme='light'] .provider-name,
+:root[data-theme='light'] .browser-toolbar button:hover {
+  color: var(--text);
+}
+
+/* 次要文字保持弱化，但亮色下要足够深 */
+:root[data-theme='light'] .tool-result pre,
+:root[data-theme='light'] .diff-same,
+:root[data-theme='light'] .diff-row.same,
+:root[data-theme='light'] .chip,
+:root[data-theme='light'] .model-menu-item,
+:root[data-theme='light'] .quickopen-list button {
+  color: var(--text-dim);
+}
+
+/* 语义色在浅底上太淡，换成高对比版本 */
+:root[data-theme='light'] .welcome code {
+  color: #9a5b13;
+  background: var(--code-inline-bg);
+}
+:root[data-theme='light'] .welcome blockquote {
+  color: var(--text-dim);
+}
+:root[data-theme='light'] .mention-chip button {
+  color: var(--accent-strong);
+}
+:root[data-theme='light'] .diff-hunk-head {
+  color: var(--accent-strong);
+}
+:root[data-theme='light'] .diff-row.del,
+:root[data-theme='light'] .diff-line.del,
+:root[data-theme='light'] .modal-error,
+:root[data-theme='light'] .db-error,
+:root[data-theme='light'] .context-menu button.danger:hover {
+  color: #b4232f;
+}
+:root[data-theme='light'] .diff-row.add,
+:root[data-theme='light'] .diff-line.add {
+  color: #1a7f45;
+}
+
+/* 主题切换的同一帧禁用所有过渡：仓库里有 20+ 处 0.15s transition，
+   只让部分组件渐变、其余瞬变会显得整体不同步。这里由 ThemeProvider 在切换
+   瞬间挂上 theme-switching，下一帧移除，颜色一次性翻完，hover 动效不受影响。 */
+:root.theme-switching *,
+:root.theme-switching *::before,
+:root.theme-switching *::after {
+  transition: none !important;
+}
+
+/* Windows / Linux 隐藏原生标题栏：整条顶栏作为窗口拖拽区，交互控件除外 */
+:root[data-win-titlebar='1'] .topbar {
+  padding-right: 0;
+  -webkit-app-region: drag;
+}
+:root[data-win-titlebar='1'] .topbar button,
+:root[data-win-titlebar='1'] .topbar .mode-switch,
+:root[data-win-titlebar='1'] .topbar .window-controls {
+  -webkit-app-region: no-drag;
+}
+
+/* 自定义窗口右上角按钮：与顶栏同源 CSS 变量，切换主题时同一帧同步 */
+.window-controls {
+  display: inline-flex;
+  align-items: stretch;
+  flex: none;
+  height: 100%;
+  margin-left: 4px;
+  -webkit-app-region: no-drag;
+}
+
+.window-control-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 100%;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-icon);
+  cursor: pointer;
+  flex: none;
+  transition:
+    background 100ms ease,
+    color 100ms ease;
+}
+
+.window-control-btn svg {
+  flex: none;
+}
+
+.window-control-btn.is-hovered {
+  background: var(--bg-hover);
+  color: var(--text-strong);
+}
+
+.window-control-btn:active {
+  background: var(--bg-active);
+}
+
+.window-control-btn.window-control-close.is-hovered {
+  background: #e81123;
+  color: #ffffff;
+}
+
+.window-control-btn.window-control-close:active {
+  background: #c50f1f;
+  color: #ffffff;
+}
+
+/* 彩色实底按钮上的反色文字必须保持白色，不能跟着 --tc-ffffff 变深 */
+:root[data-theme='light'] .mode-switch button.active,
+:root[data-theme='light'] .send-btn,
+:root[data-theme='light'] .send-btn.stop,
+:root[data-theme='light'] .send-btn.stop:hover,
+:root[data-theme='light'] .danger-btn,
+:root[data-theme='light'] .danger-btn:hover,
+:root[data-theme='light'] .badge-deleted,
+:root[data-theme='light'] .badge-renamed,
+:root[data-theme='light'] .diff-apply-btn,
+:root[data-theme='light'] .image-preview-remove,
+:root[data-theme='light'] .lightbox-close,
+:root[data-theme='light'] .lightbox-nav,
+:root[data-theme='light'] .lightbox-counter,
+:root[data-theme='light'] .activity-badge,
+:root[data-theme='light'] .git-commit-btn,
+:root[data-theme='light'] .git-diff-primary,
+:root[data-theme='light'] .git-sync-btn.publish,
+:root[data-theme='light'] .git-branch-create button,
+:root[data-theme='light'] .tree-empty-btn {
+  color: #fff;
+}

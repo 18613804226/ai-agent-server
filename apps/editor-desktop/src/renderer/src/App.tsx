@@ -6,25 +6,37 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
+import { ActivityBar, type SidebarView } from './components/ActivityBar';
 import { ChatPanel } from './components/ChatPanel';
 import type { ChatSession } from './components/ChatMessage';
 import type { CodeEditorHandle } from './components/CodeEditor';
 import { EditorPane } from './components/EditorPane';
+import type { GitDiffEditorHandle } from './components/GitDiffEditor';
 import { QuickOpen } from './components/QuickOpen';
 import { Sidebar } from './components/Sidebar';
 import { SettingsModal } from './components/SettingsModal';
-import { diffLines } from './diff';
+import { ToastHost } from './components/ToastHost';
+import { WindowControls } from './components/WindowControls';
+import { cleanIpcError, type AppToast } from './errors';
+import { aggregateChanges, describeRevertImpact } from './diff';
 import { useAgentRun, type AgentBackend } from './hooks/useAgentRun';
 import { useEditorTabs } from './hooks/useEditorTabs';
+import { useGitStatus } from './hooks/useGitStatus';
 import { useSettings } from './hooks/useSettings';
 import { useWorkspace } from './hooks/useWorkspace';
+import type {
+  GitChangeEntry,
+  GitCommitFile,
+  GitDiffScope,
+  GitFileDiffContent,
+  GitStatusResult,
+} from '../../shared/git';
 import { useMode } from './mode/ModeContext';
 import { LocalTransport, LocalWorkspace } from './mode/local';
 import { RemoteTransport } from './mode/remote';
 import type {
   AgentMode,
   AgentTransport,
-  ApprovalPreview,
   FileChange,
   WorkspaceProvider,
 } from './mode/types';
@@ -95,7 +107,60 @@ export function App() {
   const backend = useMemo(() => createBackend(mode), [mode]);
 
   const [activeDiff, setActiveDiff] = useState<FileChange | null>(null);
-  const [error, setError] = useState('');
+  const [activeDiffList, setActiveDiffList] = useState<FileChange[]>([]);
+  const [revertConfirm, setRevertConfirm] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    onConfirm: () => Promise<void> | void;
+  } | null>(null);
+  const [revertConfirmBusy, setRevertConfirmBusy] = useState(false);
+  const [activeGitDiff, setActiveGitDiff] =
+    useState<GitFileDiffContent | null>(null);
+  const [activeFileGitHead, setActiveFileGitHead] = useState<string | null>(
+    null,
+  );
+  const [gitDiffDirty, setGitDiffDirty] = useState(false);
+  const [gitActionBusy, setGitActionBusy] = useState(false);
+  const [gitRefreshTick, setGitRefreshTick] = useState(0);
+  const [toasts, setToasts] = useState<AppToast[]>([]);
+  const [modelBannerDismissed, setModelBannerDismissed] = useState(false);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const setError = useCallback((raw: string) => {
+    if (!raw || !raw.trim()) return;
+    const [firstPart, ...restParts] = raw.split('\n');
+    const cleaned = cleanIpcError(firstPart);
+    const detail = restParts.length
+      ? restParts.join('\n').trim()
+      : cleaned.detail;
+    setToasts((prev) => {
+      const nextItem: AppToast = {
+        id: crypto.randomUUID(),
+        message: cleaned.message,
+        detail,
+        kind: 'error',
+      };
+      const filtered = prev.filter((t) => t.message !== cleaned.message);
+      return [...filtered.slice(-2), nextItem];
+    });
+  }, []);
+  const pushInfo = useCallback((message: string) => {
+    if (!message || !message.trim()) return;
+    setToasts((prev) => {
+      const nextItem: AppToast = {
+        id: crypto.randomUUID(),
+        message,
+        kind: 'info',
+      };
+      const filtered = prev.filter((t) => t.message !== message);
+      return [...filtered.slice(-2), nextItem];
+    });
+  }, []);
+
   /** 聊天任务（多会话） */
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeId, setActiveId] = useState('');
@@ -103,6 +168,11 @@ export function App() {
   const [terminalOpen, setTerminalOpen] = useState(false);
   /** 内置浏览器预览地址；null 表示未打开 */
   const [browserUrl, setBrowserUrl] = useState<string | null>(null);
+  /** 本地 HTML/SVG 预览内容（当热重载下旧主进程不支持 file:// 时兜底渲染） */
+  const [browserPreview, setBrowserPreview] = useState<{
+    path: string;
+    html: string;
+  } | null>(null);
   /** 数据库面板是否打开（tab 是否存在） */
   const [databaseOpen, setDatabaseOpen] = useState(false);
   /** 数据库标签是否激活（切走到文件后 tab 保留，可再切回） */
@@ -111,8 +181,7 @@ export function App() {
   const [browserTabActive, setBrowserTabActive] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  /** 澄清卡片（ask_user）的自定义输入内容 */
-  const [clarificationInput, setClarificationInput] = useState('');
+  const [sidebarView, setSidebarView] = useState<SidebarView>('explorer');
   const [streamingEditPath, setStreamingEditPath] = useState<string | null>(
     null,
   );
@@ -125,6 +194,7 @@ export function App() {
   const chatRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const editorRef = useRef<CodeEditorHandle | null>(null);
+  const gitDiffEditorRef = useRef<GitDiffEditorHandle | null>(null);
   const reloadRef = useRef<() => Promise<void>>(async () => {});
 
   /** 更新当前会话（消息/输入/图片）；patch 可以是值或基于最新会话的函数 */
@@ -146,11 +216,14 @@ export function App() {
   );
 
   const openBrowser = useCallback((url: string) => {
+    setBrowserPreview(null);
     setBrowserUrl(url || 'http://localhost:3000');
+    setDatabaseTabActive(false);
     setBrowserTabActive(true);
   }, []);
   const closeBrowser = useCallback(() => {
     setBrowserUrl(null);
+    setBrowserPreview(null);
     setBrowserTabActive(false);
   }, []);
 
@@ -190,7 +263,7 @@ export function App() {
     saveCurrent,
     saveAllDirty,
     dirty,
-  } = useEditorTabs({ backend, setActiveDiff, setError });
+  } = useEditorTabs({ backend, setActiveDiff, setError, onInfo: pushInfo });
 
   const editorTabsRef = useRef(editorTabs);
   editorTabsRef.current = editorTabs;
@@ -268,6 +341,393 @@ export function App() {
   useEffect(() => {
     reloadRef.current = reload;
   }, [reload]);
+
+  const bumpGitRefresh = useCallback(() => {
+    setGitRefreshTick((n) => n + 1);
+  }, []);
+
+  const gitRefreshKey = useMemo(
+    () => ({ nodes, gitRefreshTick }),
+    [nodes, gitRefreshTick],
+  );
+
+  const {
+    status: gitStatus,
+    loading: gitLoading,
+    refresh: refreshGitStatus,
+    changeCount: gitChangeCount,
+  } = useGitStatus({
+    enabled: roots.length > 0,
+    refreshKey: gitRefreshKey,
+  });
+
+  useEffect(() => {
+    if (!roots.length) {
+      setActiveGitDiff(null);
+      setGitDiffDirty(false);
+    }
+  }, [roots.length]);
+
+  useEffect(() => {
+    setActiveGitDiff(null);
+    setGitDiffDirty(false);
+  }, [mode]);
+
+  const handleOpenFile = useCallback(
+    (path: string, fallbackDiff?: FileChange) => {
+      setBrowserTabActive(false);
+      setDatabaseTabActive(false);
+      setActiveGitDiff(null);
+      setGitDiffDirty(false);
+      void openFile(path, fallbackDiff);
+    },
+    [openFile],
+  );
+
+  /** 在内置浏览器中预览工作区里的 HTML / SVG 文件；若有未保存改动先写盘 */
+  const openFileInBrowser = useCallback(
+    async (path: string) => {
+      try {
+        const tab = editorTabsRef.current.find((t) => t.path === path);
+        if (
+          tab &&
+          !tab.missingError &&
+          tab.content !== tab.savedContent &&
+          backend.workspace.writeFile
+        ) {
+          await backend.workspace.writeFile(path, tab.content);
+          setEditorTabs((prev) =>
+            prev.map((item) =>
+              item.path === path
+                ? { ...item, savedContent: tab.content }
+                : item,
+            ),
+          );
+          if (activeFileRef.current === path) {
+            setSavedContentState(tab.content);
+          }
+          bumpGitRefresh();
+        }
+        const html =
+          tab && !tab.missingError
+            ? tab.content
+            : await backend.workspace.readFile(path);
+
+        let url = `preview://${path}`;
+        const fileUrlFn = (
+          window.electron?.workspace as {
+            fileUrl?: (p: string) => Promise<{ url: string }>;
+          }
+        )?.fileUrl;
+        if (typeof fileUrlFn === 'function') {
+          try {
+            const res = await fileUrlFn(path);
+            if (res?.url) url = res.url;
+          } catch {
+            // 主进程尚未重启（无 workspace:fileUrl）时自动走 srcDoc 预览
+          }
+        }
+
+        setBrowserPreview({ path, html });
+        setBrowserUrl(url);
+        setDatabaseTabActive(false);
+        setBrowserTabActive(true);
+      } catch (e: unknown) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
+    },
+    [
+      backend.workspace,
+      setEditorTabs,
+      setSavedContentState,
+      bumpGitRefresh,
+      setError,
+    ],
+  );
+
+  const reloadBrowserPreview = useCallback(async () => {
+    if (!browserPreview) return;
+    try {
+      const tab = editorTabsRef.current.find(
+        (t) => t.path === browserPreview.path,
+      );
+      const html =
+        tab && !tab.missingError
+          ? tab.content
+          : await backend.workspace.readFile(browserPreview.path);
+      setBrowserPreview({ path: browserPreview.path, html });
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, [browserPreview, backend.workspace, setError]);
+
+  const activeGitDiffRef = useRef(activeGitDiff);
+  activeGitDiffRef.current = activeGitDiff;
+  const gitDiffDirtyRef = useRef(gitDiffDirty);
+  gitDiffDirtyRef.current = gitDiffDirty;
+
+  useEffect(() => {
+    if (!activeFile || !gitStatus?.available) {
+      setActiveFileGitHead(null);
+      return;
+    }
+    let cancelled = false;
+    void window.electron.git
+      .fileHead(activeFile)
+      .then((res) => {
+        if (cancelled) return;
+        setActiveFileGitHead(
+          res.available && res.tracked ? (res.content ?? '') : null,
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setActiveFileGitHead(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeFile, gitStatus]);
+
+  const syncActiveGitDiff = useCallback(
+    async (
+      nextStatus: GitStatusResult | null,
+      current: GitFileDiffContent | null,
+      forceReload = false,
+    ) => {
+      if (!current) return;
+      if (current.scope === 'commit') return;
+      if (!nextStatus?.available) {
+        if (!gitDiffDirtyRef.current || forceReload) {
+          setActiveGitDiff(null);
+          setGitDiffDirty(false);
+        }
+        return;
+      }
+      const matched = nextStatus.entries.find((e) => {
+        if (e.gitPath !== current.gitPath) return false;
+        if (current.scope === 'staged') return e.staged;
+        if (current.scope === 'conflicted') return e.conflicted;
+        return e.unstaged;
+      });
+      if (!matched) {
+        if (!gitDiffDirtyRef.current || forceReload) {
+          setActiveGitDiff(null);
+          setGitDiffDirty(false);
+        }
+        return;
+      }
+      const refreshed = await window.electron.git.diffContent({
+        gitPath: matched.gitPath,
+        origPath: matched.origPath,
+        scope: current.scope,
+      });
+      const changed =
+        refreshed.original !== current.original ||
+        refreshed.modified !== current.modified ||
+        refreshed.originalLabel !== current.originalLabel ||
+        refreshed.modifiedLabel !== current.modifiedLabel ||
+        refreshed.editable !== current.editable ||
+        refreshed.message !== current.message ||
+        refreshed.origPath !== current.origPath;
+      if (changed) {
+        setActiveGitDiff(refreshed);
+      }
+      if (forceReload) setGitDiffDirty(false);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!activeGitDiffRef.current || gitDiffDirtyRef.current) return;
+    void syncActiveGitDiff(gitStatus, activeGitDiffRef.current);
+  }, [gitStatus, syncActiveGitDiff]);
+
+  const openGitDiff = useCallback(
+    async (entry: GitChangeEntry, scope: GitDiffScope) => {
+      try {
+        const content = await window.electron.git.diffContent({
+          gitPath: entry.gitPath,
+          origPath: entry.origPath,
+          scope,
+        });
+        setActiveDiff(null);
+        setBrowserTabActive(false);
+        setDatabaseTabActive(false);
+        setGitDiffDirty(false);
+        setActiveGitDiff(content);
+      } catch (e: unknown) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
+    },
+    [],
+  );
+
+  const openCommitDiff = useCallback(
+    async (hash: string, file: GitCommitFile) => {
+      try {
+        const content = await window.electron.git.commitDiffContent({
+          hash,
+          gitPath: file.gitPath,
+          origPath: file.origPath,
+        });
+        setActiveDiff(null);
+        setBrowserTabActive(false);
+        setDatabaseTabActive(false);
+        setGitDiffDirty(false);
+        setActiveGitDiff(content);
+      } catch (e: unknown) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
+    },
+    [],
+  );
+
+  const handleAfterGitMutation = useCallback(async () => {
+    const nextStatus = await refreshGitStatus();
+    await syncActiveGitDiff(nextStatus, activeGitDiff);
+  }, [refreshGitStatus, syncActiveGitDiff, activeGitDiff]);
+
+  const handleWorktreeChanged = useCallback(
+    async (paths?: string[]) => {
+      await reload();
+      const changedSet = paths ? new Set(paths) : null;
+      const removedPaths: string[] = [];
+      for (const tab of editorTabsRef.current) {
+        if (changedSet && !changedSet.has(tab.path)) continue;
+        if (!changedSet && tab.content !== tab.savedContent) continue;
+        try {
+          const content = await backend.workspace.readFile(tab.path);
+          setEditorTabs((prev) =>
+            prev.map((item) =>
+              item.path === tab.path
+                ? { ...item, content, savedContent: content }
+                : item,
+            ),
+          );
+          if (activeFileRef.current === tab.path) {
+            setFileContentState(content);
+            setSavedContentState(content);
+          }
+        } catch {
+          removedPaths.push(tab.path);
+        }
+      }
+      if (removedPaths.length) {
+        removeEditorTabs(removedPaths);
+      }
+      const nextStatus = await refreshGitStatus();
+      const affectedActive = Boolean(
+        activeGitDiff && (!changedSet || changedSet.has(activeGitDiff.path)),
+      );
+      await syncActiveGitDiff(nextStatus, activeGitDiff, affectedActive);
+    },
+    [
+      reload,
+      backend.workspace,
+      setEditorTabs,
+      setFileContentState,
+      setSavedContentState,
+      removeEditorTabs,
+      refreshGitStatus,
+      syncActiveGitDiff,
+      activeGitDiff,
+    ],
+  );
+
+  const handleSaveGitDiff = useCallback(
+    async (path: string, content: string) => {
+      if (!backend.workspace.writeFile) return;
+      try {
+        await backend.workspace.writeFile(path, content);
+        setEditorTabs((prev) =>
+          prev.map((item) =>
+            item.path === path
+              ? { ...item, content, savedContent: content }
+              : item,
+          ),
+        );
+        if (activeFileRef.current === path) {
+          setFileContentState(content);
+          setSavedContentState(content);
+        }
+        setError('');
+        await reload();
+        const nextStatus = await refreshGitStatus();
+        await syncActiveGitDiff(nextStatus, activeGitDiff, true);
+      } catch (e: unknown) {
+        setError(e instanceof Error ? e.message : String(e));
+        throw e;
+      }
+    },
+    [
+      backend.workspace,
+      setEditorTabs,
+      setFileContentState,
+      setSavedContentState,
+      reload,
+      refreshGitStatus,
+      syncActiveGitDiff,
+      activeGitDiff,
+    ],
+  );
+
+  const handleStageGitDiff = useCallback(
+    async (gitPath: string) => {
+      if (gitActionBusy) return;
+      setGitActionBusy(true);
+      try {
+        const res = await window.electron.git.stage([gitPath]);
+        if (!res.ok) {
+          setError(res.message || '暂存失败');
+          return;
+        }
+        const nextStatus = await refreshGitStatus();
+        const matched = nextStatus?.entries.find((e) => e.gitPath === gitPath);
+        if (matched?.staged) {
+          await openGitDiff(matched, 'staged');
+        } else if (matched?.unstaged) {
+          await openGitDiff(matched, 'worktree');
+        } else {
+          setActiveGitDiff(null);
+          setGitDiffDirty(false);
+        }
+      } finally {
+        setGitActionBusy(false);
+      }
+    },
+    [gitActionBusy, refreshGitStatus, openGitDiff],
+  );
+
+  const handleUnstageGitDiff = useCallback(
+    async (gitPath: string, origPath?: string) => {
+      if (gitActionBusy) return;
+      setGitActionBusy(true);
+      try {
+        const res = await window.electron.git.unstage(
+          origPath ? [gitPath, origPath] : [gitPath],
+        );
+        if (!res.ok) {
+          setError(res.message || '取消暂存失败');
+          return;
+        }
+        const nextStatus = await refreshGitStatus();
+        const matched = nextStatus?.entries.find(
+          (e) => e.gitPath === gitPath || (origPath && e.gitPath === origPath),
+        );
+        if (matched?.unstaged) {
+          await openGitDiff(matched, 'worktree');
+        } else if (matched?.staged) {
+          await openGitDiff(matched, 'staged');
+        } else {
+          setActiveGitDiff(null);
+          setGitDiffDirty(false);
+        }
+      } finally {
+        setGitActionBusy(false);
+      }
+    },
+    [gitActionBusy, refreshGitStatus, openGitDiff],
+  );
 
   const {
     config,
@@ -446,8 +906,15 @@ export function App() {
     }
     // 已写盘：清掉待确认标记，消息里不再显示「确认写入」
     resolvePendingChanges([path], 'applied');
+    setActiveDiff((prev) =>
+      prev && prev.path === path ? { ...prev, pending: false } : prev,
+    );
+    setActiveDiffList((prev) =>
+      prev.map((c) => (c.path === path ? { ...c, pending: false } : c)),
+    );
     // 写盘后刷新目录树：新建文件立即出现在侧边栏
     await reload();
+    bumpGitRefresh();
   };
 
   /** 待确认改动逐个写盘；任一失败则回滚已写入的部分，避免半截状态 */
@@ -515,6 +982,15 @@ export function App() {
       pending.map((c) => c.path),
       'applied',
     );
+    const appliedSet = new Set(pending.map((c) => c.path));
+    setActiveDiff((prev) =>
+      prev && appliedSet.has(prev.path) ? { ...prev, pending: false } : prev,
+    );
+    setActiveDiffList((prev) =>
+      prev.map((c) =>
+        appliedSet.has(c.path) ? { ...c, pending: false } : c,
+      ),
+    );
     // 同步已打开标签的内容（重命名/删除交给目录树刷新）
     setEditorTabs((prev) =>
       prev.map((tab) => {
@@ -547,6 +1023,7 @@ export function App() {
         }
       }
     }
+    bumpGitRefresh();
   };
 
   /** 回滚一条消息的改动：新建文件删除、修改/删除写回 before、重命名还原；
@@ -583,8 +1060,15 @@ export function App() {
     const reverted = new Set(list.map((c) => c.path));
     // 同步移除 pending 标记与会话消息里的改动记录
     resolvePendingChanges([...reverted], 'reverted');
-    // 当前打开的对比若属于被回滚的文件，直接关闭，避免停留在旧内容上
-    setActiveDiff((prev) => (prev && reverted.has(prev.path) ? null : prev));
+    // 同步更新 diff 预览列表；当前查看项若被回滚则切换到相邻项或关闭
+    setActiveDiffList((prev) => {
+      const next = prev.filter((c) => !reverted.has(c.path));
+      setActiveDiff((curr) => {
+        if (!curr || !reverted.has(curr.path)) return curr;
+        return next[0] ?? null;
+      });
+      return next;
+    });
     await reload();
     setError(failures.length ? `回滚失败：${failures.join('；')}` : '');
     if (activeFile) {
@@ -600,14 +1084,62 @@ export function App() {
         setSavedContent('');
       }
     }
+    bumpGitRefresh();
+  };
+
+  /** 触发回滚：多个文件或删除新增文件时弹二次确认并说明影响范围 */
+  const requestRevertChanges = (list: FileChange[]) => {
+    const net = aggregateChanges(list).map((item) => item.change);
+    if (!net.length) return;
+    if (net.every((c) => c.pending)) {
+      void revertChanges(net);
+      return;
+    }
+    if (net.length === 1) {
+      const target = net[0];
+      if (target.kind === 'created') {
+        setRevertConfirm({
+          title: '确认删除文件？',
+          description: `将从磁盘删除新增文件「${target.path}」，此操作不可撤销。`,
+          confirmLabel: '删除文件',
+          onConfirm: () => revertChanges([target]),
+        });
+        return;
+      }
+      void revertChanges([target]);
+      return;
+    }
+    setRevertConfirm({
+      title: '确认全部回滚？',
+      description: `${describeRevertImpact(net)}，此操作不可撤销。`,
+      confirmLabel: '确认回滚',
+      onConfirm: () => revertChanges(net),
+    });
   };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
-      if (mod && e.key.toLowerCase() === 's') {
+      if (mod && e.shiftKey && e.key.toLowerCase() === 'e') {
         e.preventDefault();
-        void saveCurrent();
+        setSidebarView('explorer');
+        setSidebarOpen(true);
+      } else if (mod && e.shiftKey && e.key.toLowerCase() === 'g') {
+        e.preventDefault();
+        setSidebarView('git');
+        setSidebarOpen(true);
+      } else if (mod && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        if (
+          activeGitDiff &&
+          !browserTabActive &&
+          !databaseTabActive &&
+          !activeDiff
+        ) {
+          void gitDiffEditorRef.current?.save();
+        } else {
+          void saveCurrent().then(bumpGitRefresh);
+        }
       } else if (mod && e.key === '`') {
         e.preventDefault();
         setTerminalOpen((v) => !v);
@@ -623,11 +1155,20 @@ export function App() {
       } else if (e.key === 'Escape') {
         setQuickOpen(false);
         setSettingsOpen(false);
+        if (!revertConfirmBusy) setRevertConfirm(null);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [saveCurrent]);
+  }, [
+    saveCurrent,
+    bumpGitRefresh,
+    activeGitDiff,
+    browserTabActive,
+    databaseTabActive,
+    activeDiff,
+    revertConfirmBusy,
+  ]);
 
   return (
     <div className="app">
@@ -639,45 +1180,13 @@ export function App() {
           onClick={() => {
             setActiveFile('');
             setActiveDiff(null);
+            setActiveGitDiff(null);
+            setGitDiffDirty(false);
           }}
         >
           AI <span>Editor</span>
         </button>
-        <button className="ghost" onClick={() => void openFolder()}>
-          打开文件夹
-        </button>
-        <button className="ghost" onClick={() => setSettingsOpen(true)}>
-          设置
-        </button>
-        <button
-          className="ghost"
-          onClick={() => setTerminalOpen((v) => !v)}
-        >
-          终端
-        </button>
-        <button
-          className="ghost"
-          onClick={() =>
-            browserUrl ? closeBrowser() : openBrowser('http://localhost:3000')
-          }
-        >
-          浏览器
-        </button>
-        <button
-          className="ghost"
-          onClick={() => {
-            const next = !databaseOpen;
-            setDatabaseOpen(next);
-            setDatabaseTabActive(next);
-          }}
-        >
-          数据库
-        </button>
-        <div className="root-label" title={workspaceRoot}>
-          {roots.length > 1
-            ? `${roots.length} 个文件夹`
-            : workspaceRoot || '未选择工作区'}
-        </div>
+        <div className="topbar-spacer" />
         <div className="mode-switch">
           <button
             className={mode === 'local' ? 'active' : ''}
@@ -693,34 +1202,93 @@ export function App() {
           </button>
         </div>
         <button
-          className="ghost theme-toggle"
+          type="button"
+          className="icon-btn theme-toggle"
           onClick={toggleTheme}
           title={theme === 'dark' ? '切换到亮色主题' : '切换到暗色主题'}
           aria-label={theme === 'dark' ? '切换到亮色主题' : '切换到暗色主题'}
         >
           <ThemeIcon theme={theme} />
-          {theme === 'dark' ? '亮色' : '暗色'}
         </button>
+        <WindowControls />
       </header>
 
-      {!modelConfigured && mode === 'local' ? (
+      {!modelConfigured && mode === 'local' && !modelBannerDismissed ? (
         <div className="banner">
-          没有可用模型：请在环境变量里配置至少一个提供商的 API Key（例如
-          GLM_API_KEY）。
+          <span>
+            没有可用模型：请在设置里配置至少一个提供商的 API Key（例如
+            GLM_API_KEY）。
+          </span>
+          <div className="banner-inline-actions">
+            <button
+              type="button"
+              className="banner-link-btn"
+              onClick={() => setSettingsOpen(true)}
+            >
+              去设置
+            </button>
+            <button
+              type="button"
+              className="banner-close-btn"
+              aria-label="关闭提示"
+              onClick={() => setModelBannerDismissed(true)}
+            >
+              ×
+            </button>
+          </div>
         </div>
       ) : null}
-      {error ? <div className="banner">⚠️ {error}</div> : null}
 
       <div
         className="layout"
         style={{
-          gridTemplateColumns: `${sidebarOpen ? sidebarWidth : 0}px ${sidebarOpen ? 4 : 0
-            }px minmax(0, 1fr) 4px ${chatWidth}px`,
+          gridTemplateColumns: sidebarOpen
+            ? `48px ${sidebarWidth}px 4px minmax(0, 1fr) 4px ${chatWidth}px`
+            : `48px minmax(0, 1fr) 4px ${chatWidth}px`,
         }}
       >
+        <ActivityBar
+          activeView={sidebarView}
+          sidebarOpen={sidebarOpen}
+          gitChangeCount={gitChangeCount}
+          terminalOpen={terminalOpen}
+          browserOpen={Boolean(browserUrl && browserTabActive)}
+          databaseOpen={Boolean(databaseOpen && databaseTabActive)}
+          onSelectView={(view) => {
+            if (sidebarOpen && sidebarView === view) {
+              setSidebarOpen(false);
+            } else {
+              setSidebarView(view);
+              setSidebarOpen(true);
+            }
+          }}
+          onToggleTerminal={() => setTerminalOpen((v) => !v)}
+          onToggleBrowser={() => {
+            if (browserUrl && browserTabActive) {
+              closeBrowser();
+            } else if (browserUrl) {
+              setBrowserTabActive(true);
+              setDatabaseTabActive(false);
+            } else {
+              openBrowser('http://localhost:3000');
+            }
+          }}
+          onToggleDatabase={() => {
+            if (databaseOpen && databaseTabActive) {
+              setDatabaseOpen(false);
+              setDatabaseTabActive(false);
+            } else {
+              setDatabaseOpen(true);
+              setDatabaseTabActive(true);
+              setBrowserTabActive(false);
+            }
+          }}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
         {sidebarOpen ? (
           <>
             <Sidebar
+              view={sidebarView}
               workspaceRoot={workspaceRoot}
               roots={roots}
               nodes={nodes}
@@ -728,7 +1296,8 @@ export function App() {
               onOpenFolder={() => void openFolder()}
               onRefresh={() => void reload()}
               onClearWorkspace={() => void clearWorkspace()}
-              onOpenFile={openFile}
+              onOpenFile={handleOpenFile}
+              onOpenFileInBrowser={(path) => void openFileInBrowser(path)}
               onRemoveRoot={removeRoot}
               onAskAI={askAI}
               onFileDeleted={(path) => {
@@ -746,8 +1315,24 @@ export function App() {
                   setSavedContentState(nextTab?.savedContent ?? '');
                   setActiveDiff(null);
                 }
+                bumpGitRefresh();
               }}
               onError={(msg) => setError(msg)}
+              gitStatus={gitStatus}
+              gitLoading={gitLoading}
+              gitBusy={gitActionBusy}
+              activeGitDiffKey={
+                activeGitDiff
+                  ? activeGitDiff.scope === 'commit'
+                    ? `commit:${activeGitDiff.commitHash ?? ''}:${activeGitDiff.gitPath}`
+                    : `${activeGitDiff.scope}:${activeGitDiff.gitPath}`
+                  : null
+              }
+              onRefreshGit={refreshGitStatus}
+              onOpenGitDiff={(entry, scope) => void openGitDiff(entry, scope)}
+              onOpenCommitDiff={(hash, file) => void openCommitDiff(hash, file)}
+              onWorktreeChanged={handleWorktreeChanged}
+              onAfterGitMutation={handleAfterGitMutation}
             />
 
             <div
@@ -763,26 +1348,68 @@ export function App() {
           editorTabs={editorTabs}
           activeFile={activeFile}
           activeDiff={activeDiff}
+          activeDiffList={activeDiffList}
+          activeGitDiff={activeGitDiff}
+          activeFileGitHead={activeFileGitHead}
+          gitDiffDirty={gitDiffDirty}
+          gitDiffBusy={gitActionBusy}
           fileContent={fileContent}
           streamingEditPath={streamingEditPath}
           tabContextMenu={tabContextMenu}
           terminalOpen={terminalOpen}
           editorRef={editorRef}
+          gitDiffRef={gitDiffEditorRef}
           onSelectTab={(path) => {
             setBrowserTabActive(false);
             setDatabaseTabActive(false);
+            setActiveGitDiff(null);
+            setGitDiffDirty(false);
             void selectEditorTab(path);
           }}
           onRequestCloseTabs={requestCloseEditorTabs}
           onOpenDemoWorkspace={() => void openDemoFolder()}
           onTabContextMenu={(menu) => setTabContextMenu(menu)}
-          onCloseDiff={() => setActiveDiff(null)}
+          onCloseDiff={() => {
+            setActiveDiff(null);
+            setActiveDiffList([]);
+          }}
+          onSelectDiff={(diff) => {
+            setBrowserTabActive(false);
+            setDatabaseTabActive(false);
+            setActiveGitDiff(null);
+            setGitDiffDirty(false);
+            setActiveDiff(diff);
+          }}
+          onOpenFileFromDiff={handleOpenFile}
+          onSelectGitDiffTab={() => {
+            setBrowserTabActive(false);
+            setDatabaseTabActive(false);
+            setActiveDiff(null);
+          }}
+          onCloseGitDiff={() => {
+            setActiveGitDiff(null);
+            setGitDiffDirty(false);
+          }}
+          onGitDiffDirtyChange={setGitDiffDirty}
+          onSaveGitDiff={handleSaveGitDiff}
+          onStageGitDiff={(gitPath) => void handleStageGitDiff(gitPath)}
+          onUnstageGitDiff={(gitPath, origPath) =>
+            void handleUnstageGitDiff(gitPath, origPath)
+          }
+          onOpenFileFromGitDiff={handleOpenFile}
           onEditorChange={setFileContent}
           onAskAI={askAI}
           onCloseTerminal={() => setTerminalOpen(false)}
-          onApplyDiff={(path, content) => void applyDiff(path, content)}
-          onRevertDiff={(c) => void revertChanges([c])}
+          onApplyDiff={(path, content) => {
+            if (activeDiff?.pending && activeDiff.path === path) {
+              void applyPendingChanges([activeDiff]);
+            } else {
+              void applyDiff(path, content);
+            }
+          }}
+          onRevertDiff={(c) => requestRevertChanges([c])}
           browserUrl={browserUrl}
+          browserPreview={browserPreview}
           onCloseBrowser={closeBrowser}
           browserTabActive={browserTabActive}
           onSelectBrowserTab={() => {
@@ -790,6 +1417,8 @@ export function App() {
             setDatabaseTabActive(false);
           }}
           onOpenBrowser={openBrowser}
+          onOpenFileInBrowser={(path) => void openFileInBrowser(path)}
+          onReloadBrowserPreview={() => void reloadBrowserPreview()}
           databaseOpen={databaseOpen}
           databaseTabActive={databaseTabActive}
           onSelectDatabaseTab={() => {
@@ -799,6 +1428,12 @@ export function App() {
           onCloseDatabase={() => {
             setDatabaseOpen(false);
             setDatabaseTabActive(false);
+          }}
+          gitBranch={gitStatus?.available ? gitStatus.branch : null}
+          onRetryOpenFile={handleOpenFile}
+          onOpenGitView={() => {
+            setSidebarView('git');
+            setSidebarOpen(true);
           }}
         />
 
@@ -848,7 +1483,6 @@ export function App() {
           currentModel={currentModel}
           modelGroups={modelGroups}
           modelOptions={modelOptions}
-          rootsCount={roots.length}
           chatRef={chatRef}
           inputRef={inputRef}
           onSend={() => void send(currentModel)}
@@ -856,19 +1490,43 @@ export function App() {
           onPause={() => void pauseRun()}
           onResume={() => void resumeRun()}
           onCancel={() => void cancelRun()}
-          onUndo={() => void undoLastRun()}
-          onSelectDiff={setActiveDiff}
+          onUndo={() => {
+            const net = aggregateChanges(changes).map((item) => item.change);
+            if (!net.length) return;
+            setRevertConfirm({
+              title: '确认撤销本轮改动？',
+              description: `${describeRevertImpact(net)}，此操作不可撤销。`,
+              confirmLabel: '确认撤销',
+              onConfirm: () => undoLastRun(),
+            });
+          }}
+          onSelectDiff={(diff, list) => {
+            if (diff) {
+              setBrowserTabActive(false);
+              setDatabaseTabActive(false);
+              setActiveGitDiff(null);
+              setGitDiffDirty(false);
+            }
+            setActiveDiff(diff);
+            setActiveDiffList(list?.length ? list : diff ? [diff] : []);
+          }}
           onModelChange={(id) => void updateModel(id)}
           onToggleApproval={toggleApproval}
+          pendingApproval={pendingApproval}
+          pendingClarification={pendingClarification}
+          onRespondApproval={respondApproval}
+          onRespondClarification={respondClarification}
+          onOpenFile={handleOpenFile}
           onOpenBrowser={openBrowser}
           onApplyDiff={(path, content) => void applyDiff(path, content)}
           onApplyPending={(list) => void applyPendingChanges(list)}
           onRevertPending={(list) => void revertChanges(list)}
-          onRevertChanges={(list) => void revertChanges(list)}
+          onRevertChanges={(list) => requestRevertChanges(list)}
           onSaveChanges={async () => {
             await saveAllDirty();
             // 保存写盘后刷新目录树，新建文件立即出现在侧边栏
             await reload();
+            bumpGitRefresh();
           }}
         />
       </div>
@@ -876,7 +1534,7 @@ export function App() {
       {quickOpen ? (
         <QuickOpen
           nodes={nodes}
-          onSelect={(path) => void openFile(path)}
+          onSelect={(path) => handleOpenFile(path)}
           onClose={() => setQuickOpen(false)}
         />
       ) : null}
@@ -936,122 +1594,51 @@ export function App() {
           </div>
         </div>
       ) : null}
-
-      {pendingApproval ? (
-        <div className="modal-overlay">
-          <div className="approval-modal">
-            <div className="modal-title">等待确认</div>
-            <div className="approval-tool">{pendingApproval.toolName}</div>
-            {(pendingApproval.preview?.length
-              ? pendingApproval.preview
-              : ([
-                {
-                  kind: 'command',
-                  command: JSON.stringify(pendingApproval.args),
-                },
-              ] as ApprovalPreview[])
-            ).map((preview, index) => (
-              <div key={index} className="approval-preview">
-                {preview.path ? (
-                  <div className="approval-path">
-                    {preview.kind === 'rename' && preview.from
-                      ? `${preview.from} → ${preview.path}`
-                      : preview.path}
-                  </div>
-                ) : null}
-                {preview.kind === 'command' ? (
-                  <pre className="approval-args">{preview.command}</pre>
-                ) : (
-                  <div className="approval-diff">
-                    {diffLines(preview.before ?? '', preview.after ?? '').map(
-                      (line, lineIndex) => (
-                        <div
-                          key={lineIndex}
-                          className={`diff-line diff-${line.type}`}
-                        >
-                          <span className="diff-sign">
-                            {line.type === 'add'
-                              ? '+'
-                              : line.type === 'del'
-                                ? '-'
-                                : ' '}
-                          </span>
-                          <span className="diff-text">{line.text || ' '}</span>
-                        </div>
-                      ),
-                    )}
-                  </div>
-                )}
-              </div>
-            ))}
-            <div className="approval-actions">
+      {revertConfirm ? (
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            if (!revertConfirmBusy) setRevertConfirm(null);
+          }}
+        >
+          <div
+            className="modal small"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="modal-title">{revertConfirm.title}</div>
+            <div className="modal-body">
+              <p className="confirm-message">{revertConfirm.description}</p>
+            </div>
+            <div className="modal-actions">
               <button
                 type="button"
-                onClick={() => respondApproval(true)}
+                className="ghost"
+                disabled={revertConfirmBusy}
+                onClick={() => setRevertConfirm(null)}
               >
-                允许
+                取消
               </button>
               <button
                 type="button"
                 className="danger"
-                onClick={() => respondApproval(false)}
+                disabled={revertConfirmBusy}
+                onClick={() => {
+                  const task = revertConfirm.onConfirm;
+                  setRevertConfirmBusy(true);
+                  void Promise.resolve(task()).finally(() => {
+                    setRevertConfirmBusy(false);
+                    setRevertConfirm(null);
+                  });
+                }}
               >
-                拒绝
+                {revertConfirm.confirmLabel}
               </button>
             </div>
           </div>
         </div>
       ) : null}
 
-      {pendingClarification ? (
-        <div className="modal-overlay">
-          <div className="approval-modal clarification-modal">
-            <div className="modal-title">AI 向你提问</div>
-            <div className="clarification-question">
-              {pendingClarification.question}
-            </div>
-            {pendingClarification.options.length ? (
-              <div className="clarification-options">
-                {pendingClarification.options.map((option) => (
-                  <button
-                    key={option}
-                    type="button"
-                    className="clarification-option"
-                    onClick={() => respondClarification(option)}
-                  >
-                    {option}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-            {pendingClarification.allowCustom ? (
-              <form
-                className="clarification-custom"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const value = clarificationInput.trim();
-                  if (!value) return;
-                  respondClarification(value);
-                  setClarificationInput('');
-                }}
-              >
-                <input
-                  className="dialog-input"
-                  value={clarificationInput}
-                  onChange={(e) => setClarificationInput(e.target.value)}
-                  placeholder="自定义回答…"
-                  autoFocus
-                />
-                <div className="approval-actions">
-                  <button type="submit" disabled={!clarificationInput.trim()}>
-                    提交
-                  </button>
-                </div>
-              </form>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
+      <ToastHost toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }

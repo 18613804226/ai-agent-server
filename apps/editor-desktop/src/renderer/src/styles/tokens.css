@@ -1,0 +1,282 @@
+:root {
+  color-scheme: dark;
+  --bg: #1e1e1e;
+  --bg-side: #23252c;
+  --bg-elevated: #2b2e36;
+  --bg-hover: #2c3039;
+  --bg-active: #343b49;
+  --border: #343740;
+  --text: #e8eaf0;
+  --text-dim: #a0a6b3;
+  --accent: #75a7ff;
+  --accent-strong: #3978e8;
+  --accent-soft: rgba(91, 145, 245, 0.14);
+  --surface: #1a1c22;
+  --surface-raised: #20232a;
+  --bg-subtle: #181a20;
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --focus-ring: rgba(117, 167, 255, 0.28);
+  --font-ui: PingFang SC, 'Microsoft Yahei', '微软雅黑', Arial, sans-serif;
+  --font-mono: 'Cascadia Code', 'JetBrains Mono', 'Fira Code', Consolas,
+    'Courier New', monospace;
+
+  /* 历史硬编码色的语义别名。暗色取值与原字面量一致，亮色在下面统一覆盖，
+     这样 4000 行样式里散落的字面量不用逐条改，暗色也不会有视觉回归。 */
+  --bg-topbar: #191b21;
+  --bg-mode-switch: #14161b;
+  --bg-tabbar: #17191f;
+  --bg-chat-header: #24262d;
+  --bg-input-wrap: #22242b;
+  --bg-input: #1b1d23;
+  --bg-input-focus: #1d2027;
+  --bg-code: #1b1d23;
+  --bg-terminal: #101114;
+  --bg-terminal-tab: #262932;
+  --bg-terminal-tab-active: #2d313c;
+  --bg-modal: #242730;
+  --bg-user-msg: #243b5c;
+  --bg-assistant-msg: #292c34;
+  --bg-thought: #20232a;
+  --border-strong: #424651;
+  --border-soft: #414550;
+  --border-thought: #2b4a7a;
+  --text-strong: #fff;
+  --text-icon: #c4c4c4;
+  --text-label: #b2b8c5;
+  --text-tab: #c4c9d4;
+  --thought-accent: #8ab4f8;
+  --link: #6ea8fe;
+  --msg-border: rgba(255, 255, 255, 0.045);
+  --msg-shadow: rgba(0, 0, 0, 0.1);
+  --code-inline-bg: rgba(255, 255, 255, 0.08);
+  --table-head-bg: rgba(255, 255, 255, 0.05);
+  --selection-bg: rgba(67, 123, 226, 0.55);
+  --shadow: rgba(0, 0, 0, 0.55);
+  --banner-bg: #3a1d1d;
+  --banner-text: #fca5a5;
+  --banner-border: #5a1d1d;
+  --scrollbar-thumb: rgba(145, 153, 169, 0.3);
+  --scrollbar-thumb-hover: rgba(175, 184, 201, 0.52);
+  /* 这两处历史规则写的是 var(--panel, #1e1e1e) / var(--muted, #888)，
+     定义出来后暗色走原 fallback，亮色即可自动生效 */
+  --panel: #1e1e1e;
+  --muted: #888;
+
+  /* 自动收口的历史硬编码色 */
+  --tb-191b21: #191b21;
+  --tb-14161b: #14161b;
+  --tb-3a1d1d: #3a1d1d;
+  --tb-242730: #242730;
+  --tb-4a1d1d: #4a1d1d;
+  --tb-555555: #555555;
+  --tb-17191f: #17191f;
+  --tb-252831: #252831;
+  --tb-22252d: #22252d;
+  --tb-393d47: #393d47;
+  --tb-14261a: #14261a;
+  --tb-1e2128: #1e2128;
+  --tb-24262d: #24262d;
+  --tb-243b5c: #243b5c;
+  --tb-292c34: #292c34;
+  --tb-20232a: #20232a;
+  --tb-1b1d23: #1b1d23;
+  --tb-22242b: #22242b;
+  --tb-1d2027: #1d2027;
+  --tb-1e3a5f: #1e3a5f;
+  --tb-262932: #262932;
+  --tb-2d313c: #2d313c;
+  --tb-1a1a1a: #1a1a1a;
+  --tb-101114: #101114;
+  --tb-30333b: #30333b;
+  --tb-1d1f26: #1d1f26;
+  --tb-23252c: #23252c;
+  --tb-3a3f4b: #3a3f4b;
+  --tb-2a2e38: #2a2e38;
+  --tc-ffffff: #ffffff;
+  --tc-d4d4d4: #d4d4d4;
+  --tc-fecaca: #fecaca;
+  --tc-cfcfcf: #cfcfcf;
+  --tc-a0a6b3: #a0a6b3;
+  --tc-d7dbe4: #d7dbe4;
+  --tc-aab2c0: #aab2c0;
+  --tc-c586c0: #c586c0;
+  --tc-b0b0b0: #b0b0b0;
+  --tc-9be7b4: #9be7b4;
+  --tc-cdd9ee: #cdd9ee;
+  --tc-cfe3ff: #cfe3ff;
+  --tc-c4c4c4: #c4c4c4;
+  --tc-9a9a9a: #9a9a9a;
+  --tc-e6e6e6: #e6e6e6;
+  --tc-dddddd: #dddddd;
+  --tc-c5c9d2: #c5c9d2;
+  --tc-9da4b2: #9da4b2;
+  --tc-aeb4c0: #aeb4c0;
+  --tc-c5d8ff: #c5d8ff;
+  --tc-c9ced8: #c9ced8;
+  --tc-e2e5eb: #e2e5eb;
+  --tc-b2b8c5: #b2b8c5;
+  --tc-c4c9d4: #c4c9d4;
+}
+
+/* ---------- light theme ---------- */
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --bg-side: #f5f6f8;
+  --bg-elevated: #ffffff;
+  --bg-hover: #edf0f4;
+  --bg-active: #e2e8f2;
+  --border: #d8dde5;
+  --text: #1f2328;
+  --text-dim: #5b6573;
+  --accent: #2f6fdb;
+  --accent-strong: #2563c9;
+  --accent-soft: rgba(47, 111, 219, 0.12);
+  --surface: #ffffff;
+  --surface-raised: #f1f3f7;
+  --bg-subtle: #f7f8fa;
+  --border-subtle: #eef0f3;
+  --focus-ring: rgba(47, 111, 219, 0.26);
+
+  --bg-topbar: #f0f2f6;
+  --bg-mode-switch: #e9edf3;
+  --bg-tabbar: #e9edf3;
+  --bg-chat-header: #f0f2f6;
+  --bg-input-wrap: #ffffff;
+  --bg-input: #ffffff;
+  --bg-input-focus: #ffffff;
+  --bg-code: #f4f6f9;
+  --bg-terminal: #fafbfc;
+  --bg-terminal-tab: #e9edf3;
+  --bg-terminal-tab-active: #dbe4f2;
+  --bg-modal: #ffffff;
+  --bg-user-msg: #e3edfb;
+  --bg-assistant-msg: #ffffff;
+  --bg-thought: #f4f6f9;
+  --border-strong: #c7cdd7;
+  --border-soft: #d8dde5;
+  --border-thought: #9db8e8;
+  --text-strong: #101418;
+  --text-icon: #4b5563;
+  --text-label: #4b5563;
+  --text-tab: #38414e;
+  --thought-accent: #2f6fdb;
+  --link: #1f5fc4;
+  --msg-border: rgba(20, 32, 52, 0.1);
+  --msg-shadow: rgba(20, 28, 40, 0.06);
+  --code-inline-bg: rgba(20, 32, 52, 0.07);
+  --table-head-bg: rgba(20, 32, 52, 0.04);
+  --selection-bg: rgba(47, 111, 219, 0.24);
+  --shadow: rgba(20, 28, 40, 0.18);
+  --banner-bg: #fdecec;
+  --banner-text: #a32828;
+  --banner-border: #f0c2c2;
+  --scrollbar-thumb: rgba(80, 92, 110, 0.28);
+  --scrollbar-thumb-hover: rgba(80, 92, 110, 0.48);
+  --panel: #ffffff;
+  --muted: #6b7280;
+
+  /* 自动收口的历史硬编码色 */
+  --tb-191b21: #f5f5f7;
+  --tb-14161b: #f6f7f8;
+  --tb-3a1d1d: #fbf1f1;
+  --tb-242730: #f1f2f5;
+  --tb-4a1d1d: #ffefef;
+  --tb-555555: #e7e7e7;
+  --tb-17191f: #f5f6f8;
+  --tb-252831: #f1f2f5;
+  --tb-22252d: #f2f3f6;
+  --tb-393d47: #ebedf0;
+  --tb-14261a: #eff5f1;
+  --tb-1e2128: #f3f4f6;
+  --tb-24262d: #f2f2f5;
+  --tb-243b5c: #e7effa;
+  --tb-292c34: #f0f1f4;
+  --tb-20232a: #f2f3f6;
+  --tb-1b1d23: #f4f5f7;
+  --tb-22242b: #f2f3f5;
+  --tb-1d2027: #f3f4f7;
+  --tb-1e3a5f: #e6effc;
+  --tb-262932: #f1f2f5;
+  --tb-2d313c: #eef0f4;
+  --tb-1a1a1a: #f6f6f6;
+  --tb-101114: #f7f8f9;
+  --tb-30333b: #eeeff2;
+  --tb-1d1f26: #f4f4f7;
+  --tb-23252c: #f2f3f5;
+  --tb-3a3f4b: #ebecf1;
+  --tb-2a2e38: #eff1f4;
+  --tc-ffffff: var(--text-strong);
+  --tc-d4d4d4: var(--text-dim);
+  --tc-fecaca: var(--text-dim);
+  --tc-cfcfcf: var(--text-dim);
+  --tc-a0a6b3: var(--text-dim);
+  --tc-d7dbe4: var(--text-dim);
+  --tc-aab2c0: var(--text-dim);
+  --tc-c586c0: var(--text-dim);
+  --tc-b0b0b0: var(--text-dim);
+  --tc-9be7b4: var(--text-dim);
+  --tc-cdd9ee: var(--text-dim);
+  --tc-cfe3ff: var(--text-dim);
+  --tc-c4c4c4: var(--text-dim);
+  --tc-9a9a9a: var(--text-dim);
+  --tc-e6e6e6: var(--text-strong);
+  --tc-dddddd: var(--text-dim);
+  --tc-c5c9d2: var(--text-dim);
+  --tc-9da4b2: var(--text-dim);
+  --tc-aeb4c0: var(--text-dim);
+  --tc-c5d8ff: var(--text-dim);
+  --tc-c9ced8: var(--text-dim);
+  --tc-e2e5eb: var(--text-strong);
+  --tc-b2b8c5: var(--text-dim);
+  --tc-c4c9d4: var(--text-dim);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+body {
+  font-family: var(--font-ui);
+  font-size: 13px;
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(145, 153, 169, 0.3);
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(175, 184, 201, 0.52);
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+}

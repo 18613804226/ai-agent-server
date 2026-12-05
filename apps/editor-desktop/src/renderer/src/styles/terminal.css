@@ -1,0 +1,481 @@
+/* ---------- terminal ---------- */
+.terminal-resize {
+  flex: none;
+  height: 4px;
+  cursor: ns-resize;
+  background: transparent;
+  transition: background 140ms ease;
+}
+
+.terminal-resize:hover {
+  background: var(--accent);
+}
+
+.terminal {
+  flex: none;
+  height: clamp(190px, 30vh, 360px);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
+  background: var(--bg-terminal);
+  color: var(--text);
+}
+
+.terminal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex: none;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 8px 0 12px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  background: var(--bg-code);
+  border-bottom: 1px solid var(--border);
+  user-select: none;
+}
+
+.terminal-header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.terminal-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  color: var(--text-label);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.terminal-icon {
+  color: var(--text-dim);
+  flex: none;
+}
+
+.terminal-header-divider {
+  width: 1px;
+  height: 14px;
+  flex: none;
+  background: var(--border);
+}
+
+/* 终端多标签 */
+.terminal-tabs {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.terminal-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.terminal-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 26px;
+  border-radius: 5px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-dim);
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.terminal-tab:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.terminal-tab.active {
+  background: var(--bg-terminal-tab-active);
+  border-color: var(--border);
+  color: var(--text-strong);
+}
+
+.terminal-tab.active::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.terminal-tab-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 8px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.terminal-tab.closable .terminal-tab-label {
+  padding-right: 4px;
+}
+
+.terminal-tab-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-dim);
+  flex: none;
+}
+
+.terminal-tab.active .terminal-tab-icon {
+  color: var(--accent);
+}
+
+.terminal-tab-name {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.terminal-tab-dot,
+.terminal-running-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: #4ec9b0;
+  animation: terminal-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes terminal-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+}
+
+.terminal-tab-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-right: 3px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.terminal-tab:hover .terminal-tab-close,
+.terminal-tab.active .terminal-tab-close {
+  opacity: 0.72;
+}
+
+.terminal-tab-close:hover {
+  opacity: 1;
+  background: var(--bg-active);
+  color: var(--text-strong);
+}
+
+.terminal-tab-close svg {
+  flex: none;
+}
+
+/* 右侧操作栏 */
+.terminal-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+
+.terminal-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-icon);
+  cursor: pointer;
+  flex: none;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.terminal-action-btn svg {
+  flex: none;
+}
+
+.terminal-action-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-strong);
+}
+
+.terminal-action-btn.danger {
+  color: #f87171;
+}
+
+.terminal-action-btn.danger:hover {
+  background: rgba(248, 113, 113, 0.14);
+  border-color: rgba(248, 113, 113, 0.35);
+  color: #fca5a5;
+}
+
+/* 新建终端：合并按钮与类型菜单 */
+.terminal-add-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.terminal-split-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  border-radius: 5px;
+}
+
+.terminal-split-btn:hover {
+  background: var(--bg-hover);
+}
+
+.terminal-split-main {
+  width: 24px;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.terminal-split-caret {
+  width: 18px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  color: var(--text-dim);
+}
+
+.terminal-running-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 8px;
+  margin-right: 2px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  color: #4ec9b0;
+  background: rgba(78, 201, 176, 0.12);
+  border: 1px solid rgba(78, 201, 176, 0.25);
+}
+
+.terminal-profile-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 50;
+  min-width: 186px;
+  padding: 4px;
+  border-radius: 8px;
+  background: var(--bg-modal);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 10px 28px var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.terminal-profile-menu-title {
+  padding: 4px 8px 5px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-dim);
+  letter-spacing: 0.02em;
+}
+
+.terminal-profile-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.terminal-profile-menu button:hover {
+  background: var(--bg-active);
+  color: var(--text-strong);
+}
+
+.terminal-profile-tag {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-dim);
+}
+
+/* 终端正文与内联提示符 */
+.terminal-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 14px 14px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  cursor: text;
+}
+
+.term-line {
+  min-height: 20px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.term-line.sys {
+  color: var(--text-dim);
+  font-size: 11.5px;
+  margin-bottom: 6px;
+}
+
+.term-line.cmd {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  margin-bottom: 2px;
+}
+
+.term-line.cmd:first-child {
+  margin-top: 0;
+}
+
+.term-line.out {
+  color: var(--tc-c9ced8);
+}
+
+.term-line.err {
+  color: #f87171;
+}
+
+.term-cmd-prompt,
+.term-ps {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  flex: none;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.term-ps-prefix {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.term-ps-path {
+  color: #4ec9b0;
+}
+
+.term-ps-symbol {
+  color: var(--text-dim);
+}
+
+.term-cmd-text {
+  color: var(--tc-e2e5eb);
+  font-weight: 500;
+}
+
+.term-prompt {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-height: 22px;
+  margin-top: 4px;
+  padding: 1px 0;
+  background: transparent;
+  border: none;
+}
+
+.term-prompt input {
+  flex: 1;
+  min-width: 100px;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--tc-e2e5eb);
+  caret-color: var(--accent);
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.term-prompt input::placeholder {
+  color: var(--text-dim);
+  opacity: 0.45;
+}
+
+.term-prompt input:focus-visible {
+  outline: none;
+}
+
+.terminal-link {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.terminal-link:hover {
+  opacity: 0.85;
+}
+
+@media (max-height: 560px) {
+  .terminal {
+    height: 180px;
+  }
+
+  .terminal-body {
+    padding-block: 8px;
+  }
+}

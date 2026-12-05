@@ -6,10 +6,21 @@ import {
   type RefObject,
 } from 'react';
 import { ChatMessage, formatElapsed, type ChatMsg } from './ChatMessage';
+import { InlineApprovalCard, InlineAskUserCard } from './chat/InlineCards';
 import { Composer } from './Composer';
 import { TodoPanel } from './TodoPanel';
-import { changeLabel, diffLines } from '../diff';
+import {
+  aggregateChanges,
+  changeLabel,
+  changeRatioBlocks,
+  changeTitle,
+  splitPathParts,
+} from '../diff';
 import type { RunCheckpointInfo } from '../electron';
+import type {
+  PendingApproval,
+  PendingClarification,
+} from '../hooks/useAgentRun';
 import type {
   AgentMode,
   AppConfig,
@@ -47,7 +58,6 @@ export function ChatPanel({
   currentModel,
   modelGroups,
   modelOptions,
-  rootsCount,
   chatRef,
   inputRef,
   onSend,
@@ -59,7 +69,12 @@ export function ChatPanel({
   onSelectDiff,
   onModelChange,
   onToggleApproval,
+  onOpenFile,
   onOpenBrowser,
+  pendingApproval,
+  pendingClarification,
+  onRespondApproval,
+  onRespondClarification,
   onApplyDiff,
   onRevertChanges,
   onSaveChanges,
@@ -96,7 +111,6 @@ export function ChatPanel({
   currentModel: string;
   modelGroups: { provider: string; models: { id: string; label: string }[] }[];
   modelOptions: { id: string; label: string }[];
-  rootsCount: number;
   chatRef: RefObject<HTMLDivElement | null>;
   inputRef: RefObject<HTMLTextAreaElement | null>;
   onSend: () => void;
@@ -105,9 +119,14 @@ export function ChatPanel({
   onResume: () => void;
   onCancel: () => void;
   onUndo: () => void;
-  onSelectDiff: (c: FileChange) => void;
+  onSelectDiff: (c: FileChange, list?: FileChange[]) => void;
   onModelChange: (id: string) => void;
   onToggleApproval: () => void;
+  onOpenFile?: (path: string, fallbackDiff?: FileChange) => void;
+  pendingApproval?: PendingApproval | null;
+  pendingClarification?: PendingClarification | null;
+  onRespondApproval?: (approved: boolean) => void;
+  onRespondClarification?: (answer: string) => void;
 }) {
   const stickToBottomRef = useRef(true);
 
@@ -125,7 +144,7 @@ export function ChatPanel({
       const el = chatRef.current;
       if (el) el.scrollTop = el.scrollHeight;
     }
-  }, [messages, changes, chatRef]);
+  }, [messages, changes, pendingApproval, pendingClarification, chatRef]);
 
   // 切换会话时回到底部
   useEffect(() => {
@@ -133,25 +152,20 @@ export function ChatPanel({
     chatRef.current?.scrollTo({ top: chatRef.current.scrollHeight });
   }, [sessionId]);
 
-  const changeStats = useMemo(
-    () =>
-      changes.map((c) => {
-        const diffs = diffLines(c.before ?? '', c.after ?? '');
-        return {
-          added: diffs.filter((d) => d.type === 'add').length,
-          deleted: diffs.filter((d) => d.type === 'del').length,
-        };
-      }),
+  const aggregatedChanges = useMemo(
+    () => aggregateChanges(changes),
     [changes],
   );
-  const totalAdded = changeStats.reduce((sum, s) => sum + s.added, 0);
-  const totalDeleted = changeStats.reduce((sum, s) => sum + s.deleted, 0);
+  const aggregatedList = useMemo(
+    () => aggregatedChanges.map((item) => item.change),
+    [aggregatedChanges],
+  );
+  const totalAdded = aggregatedChanges.reduce((sum, s) => sum + s.added, 0);
+  const totalDeleted = aggregatedChanges.reduce((sum, s) => sum + s.deleted, 0);
 
   return (
     <section className="chat">
-      <div className="chat-header">
-        AI 助手 · editor agent · {mode === 'local' ? '本地' : '云端'}
-      </div>
+      <div className="chat-header">AI 助手</div>
       <div className="session-tabs">
         {sessions.map((s) => (
           <div
@@ -198,6 +212,10 @@ export function ChatPanel({
             msg={m}
             streaming={streaming}
             isLatest={i === messages.length - 1}
+            hasPendingClarification={Boolean(pendingClarification)}
+            workspaceFiles={mentionFiles}
+            activeDiff={activeDiff}
+            onOpenFile={onOpenFile}
             onOpenBrowser={onOpenBrowser}
             onSelectDiff={onSelectDiff}
             onApplyDiff={onApplyDiff}
@@ -207,6 +225,18 @@ export function ChatPanel({
             onRevertPending={onRevertPending}
           />
         ))}
+        {pendingApproval && onRespondApproval ? (
+          <InlineApprovalCard
+            approval={pendingApproval}
+            onRespond={onRespondApproval}
+          />
+        ) : null}
+        {pendingClarification && onRespondClarification ? (
+          <InlineAskUserCard
+            clarification={pendingClarification}
+            onRespond={onRespondClarification}
+          />
+        ) : null}
         {streaming ? (
           <div className="generating">
             <span className="gen-dots">
@@ -220,10 +250,14 @@ export function ChatPanel({
             </span>
           </div>
         ) : null}
-        {changes.length > 0 && (
+        {aggregatedChanges.length > 0 && (
           <div className="changes">
             <div className="changes-title">
-              {changes.length} files changed +{totalAdded} -{totalDeleted}
+              <span>
+                {aggregatedChanges.length} 个文件 ·{' '}
+                <span className="changes-added">+{totalAdded}</span>{' '}
+                <span className="changes-deleted">-{totalDeleted}</span>
+              </span>
               <button
                 type="button"
                 className="changes-undo"
@@ -233,32 +267,54 @@ export function ChatPanel({
               </button>
             </div>
             <ul className="changes-list">
-              {changes.map((c, i) => (
-                <li key={`${c.kind}-${c.path}-${i}`}>
-                  <button
-                    className={`changes-row ${
-                      activeDiff?.path === c.path && activeDiff?.kind === c.kind
-                        ? 'active'
-                        : ''
-                    }`}
-                    onClick={() => onSelectDiff(c)}
-                    title={c.path}
-                  >
-                    <span className={`badge badge-${c.kind}`}>
-                      {changeLabel(c.kind)}
-                    </span>
-                    <span className="changes-path">{c.path}</span>
-                    <span className="changes-stats">
-                      <span className="changes-added">
-                        +{changeStats[i]?.added ?? 0}
+              {aggregatedChanges.map(({ change: c, added, deleted }, i) => {
+                const { name, dir } = splitPathParts(c.path);
+                const blocks = changeRatioBlocks(added, deleted);
+                return (
+                  <li key={`${c.kind}-${c.path}-${i}`}>
+                    <button
+                      type="button"
+                      className={`changes-row ${
+                        activeDiff?.path === c.path && activeDiff?.kind === c.kind
+                          ? 'active'
+                          : ''
+                      }`}
+                      onClick={() => onSelectDiff(c, aggregatedList)}
+                      title={c.path}
+                    >
+                      <span
+                        className={`badge badge-${c.kind}`}
+                        title={changeTitle(c.kind)}
+                      >
+                        {changeLabel(c.kind)}
                       </span>
-                      <span className="changes-deleted">
-                        -{changeStats[i]?.deleted ?? 0}
+                      <span className="change-path-wrap">
+                        <span className="change-file-name">{name}</span>
+                        {dir ? (
+                          <span className="change-file-dir">{dir}</span>
+                        ) : null}
                       </span>
-                    </span>
-                  </button>
-                </li>
-              ))}
+                      <span className="changes-stats">
+                        {added > 0 || c.kind === 'created' ? (
+                          <span className="changes-added">+{added}</span>
+                        ) : null}
+                        {deleted > 0 || c.kind === 'deleted' ? (
+                          <span className="changes-deleted">-{deleted}</span>
+                        ) : null}
+                      </span>
+                      <span
+                        className="change-bar"
+                        aria-hidden="true"
+                        title={`+${added} -${deleted}`}
+                      >
+                        {blocks.map((kind, bi) => (
+                          <span key={bi} className={`change-bar-seg ${kind}`} />
+                        ))}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           </div>
         )}
@@ -296,23 +352,6 @@ export function ChatPanel({
           onToggleApproval={onToggleApproval}
           inputRef={inputRef}
         />
-        <div className="composer-status">
-          <div className="composer-status-meta">
-            <span className="status-brand">AI Editor</span>
-            <span className="status-sep">·</span>
-            <span>{mode === 'local' ? '本地' : '云端'}</span>
-            <span className="status-sep">·</span>
-            <span>
-              {rootsCount ? `${rootsCount} 个文件夹` : '未选择工作区'}
-            </span>
-          </div>
-          <span
-            className="muted composer-hint"
-            title="Enter 发送 · Shift+Enter 换行 · @ 引用文件"
-          >
-            Enter 发送 · Shift+Enter 换行 · @ 引用文件
-          </span>
-        </div>
       </div>
     </section>
   );

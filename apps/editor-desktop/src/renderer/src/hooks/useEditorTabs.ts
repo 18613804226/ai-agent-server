@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
+import { cleanIpcError, isFileMissingError } from '../errors';
 import type { FileChange } from '../mode/types';
 import type { AgentBackend, EditorTab } from './useAgentRun';
 
@@ -13,10 +14,12 @@ export function useEditorTabs({
   backend,
   setActiveDiff,
   setError,
+  onInfo,
 }: {
   backend: AgentBackend;
   setActiveDiff: (v: FileChange | null) => void;
   setError: (v: string) => void;
+  onInfo?: (v: string) => void;
 }) {
   const [editorTabs, setEditorTabs] = useState<EditorTab[]>([]);
   const [tabContextMenu, setTabContextMenu] = useState<{
@@ -58,12 +61,12 @@ export function useEditorTabs({
     }
   };
 
-  const openFile = async (path: string) => {
+  const openFile = async (path: string, fallbackDiff?: FileChange) => {
     const requestId = ++openFileRequestRef.current;
     try {
       setActiveDiff(null);
       const existing = editorTabs.find((tab) => tab.path === path);
-      if (existing) {
+      if (existing && !existing.missingError) {
         setActiveFile(path);
         setFileContentState(existing.content);
         setSavedContentState(existing.savedContent);
@@ -71,25 +74,55 @@ export function useEditorTabs({
       }
 
       const content = await backend.workspace.readFile(path);
-      setEditorTabs((tabs) =>
-        tabs.some((tab) => tab.path === path)
-          ? tabs
-          : [...tabs, { path, content, savedContent: content }],
-      );
+      setEditorTabs((tabs) => {
+        const has = tabs.some((tab) => tab.path === path);
+        if (!has) return [...tabs, { path, content, savedContent: content }];
+        return tabs.map((tab) =>
+          tab.path === path
+            ? { path, content, savedContent: content, missingError: undefined }
+            : tab,
+        );
+      });
       if (requestId === openFileRequestRef.current) {
         setActiveFile(path);
         setFileContentState(content);
         setSavedContentState(content);
       }
-    } catch (e: any) {
-      const message = e?.message || String(e);
-      // IPC 会包一层 "Error invoking remote method ..."；二进制文件属于预期情况，
-      // 给一句可读的提示，不把底层调用栈样式的错误顶到界面上。
-      setError(
-        message.includes('二进制文件')
-          ? `无法预览二进制文件：${path}`
-          : message,
-      );
+    } catch (e: unknown) {
+      const { message, detail } = cleanIpcError(e);
+      if (isFileMissingError(message)) {
+        if (
+          fallbackDiff &&
+          (fallbackDiff.after !== undefined || fallbackDiff.before !== undefined)
+        ) {
+          if (requestId === openFileRequestRef.current) {
+            setActiveDiff(fallbackDiff);
+            onInfo?.(`工作区未找到 ${fallbackDiff.path}，已打开消息中的改动快照`);
+          }
+          return;
+        }
+        setEditorTabs((tabs) => {
+          const has = tabs.some((tab) => tab.path === path);
+          if (!has) {
+            return [
+              ...tabs,
+              { path, content: '', savedContent: '', missingError: message },
+            ];
+          }
+          return tabs.map((tab) =>
+            tab.path === path
+              ? { ...tab, content: '', savedContent: '', missingError: message }
+              : tab,
+          );
+        });
+        if (requestId === openFileRequestRef.current) {
+          setActiveFile(path);
+          setFileContentState('');
+          setSavedContentState('');
+        }
+        return;
+      }
+      setError(detail ? `${message}\n${detail}` : message);
     }
   };
 
@@ -112,7 +145,7 @@ export function useEditorTabs({
     if (!tabsToClose.length) return;
 
     const dirtyPaths = tabsToClose
-      .filter((tab) => tab.content !== tab.savedContent)
+      .filter((tab) => !tab.missingError && tab.content !== tab.savedContent)
       .map((tab) => tab.path);
     if (!dirtyPaths.length) {
       removeEditorTabs(tabsToClose.map((tab) => tab.path));
@@ -187,10 +220,15 @@ export function useEditorTabs({
     setSavedContentState(tab.savedContent);
   };
 
-  const dirty = Boolean(activeFile) && fileContent !== savedContent;
+  const activeTab = editorTabs.find((item) => item.path === activeFile);
+  const dirty =
+    Boolean(activeFile) &&
+    !activeTab?.missingError &&
+    fileContent !== savedContent;
 
   const saveCurrent = useCallback(async () => {
-    if (!activeFile || !backend.workspace.writeFile) return;
+    if (!activeFile || activeTab?.missingError || !backend.workspace.writeFile)
+      return;
     try {
       await backend.workspace.writeFile(activeFile, fileContent);
       setSavedContent(fileContent);
@@ -198,13 +236,20 @@ export function useEditorTabs({
     } catch (e: any) {
       setError(e?.message || String(e));
     }
-  }, [activeFile, fileContent, backend, setSavedContent, setError]);
+  }, [
+    activeFile,
+    activeTab?.missingError,
+    fileContent,
+    backend,
+    setSavedContent,
+    setError,
+  ]);
 
   /** 保存所有未保存（dirty）的文件 */
   const saveAllDirty = useCallback(async () => {
     if (!backend.workspace.writeFile) return;
     for (const tab of editorTabs) {
-      if (tab.content === tab.savedContent) continue;
+      if (tab.missingError || tab.content === tab.savedContent) continue;
       try {
         await backend.workspace.writeFile(tab.path, tab.content);
         // 直接更新被保存标签的 savedContent：setSavedContent 只作用于

@@ -1,9 +1,28 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useMemo, useState, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { changeLabel, diffLines } from '../diff';
+import {
+  aggregateChanges,
+  changeLabel,
+  changeRatioBlocks,
+  changeTitle,
+  splitPathParts,
+} from '../diff';
+import {
+  fileIconKind,
+  fileIconLabel,
+  matchUniquePath,
+  normalizeFileCandidate,
+  resolveWorkspacePath,
+} from '../fileIcons';
 import type { FileChange } from '../mode/types';
 import { ImageLightbox } from './ImageLightbox';
+import { AskUserHistoryCard } from './chat/InlineCards';
+import {
+  ProcessStepsGroup,
+  type ProcessItem,
+} from './chat/ProcessStepsGroup';
+import { splitSystemMetaThought } from './chat/toolMeta';
 
 /** 一个聊天任务（会话） */
 export interface ChatSession {
@@ -36,7 +55,12 @@ export interface ChatMsg {
 }
 
 export type ChatEventItem =
-  | { type: 'thought'; content: string }
+  | {
+      type: 'thought';
+      content: string;
+      startedAt?: number;
+      durationMs?: number;
+    }
   | { type: 'content'; content: string }
   | {
       type: 'tool_call';
@@ -44,11 +68,14 @@ export type ChatEventItem =
       args: Record<string, unknown>;
       index: number;
       result?: string;
+      startedAt?: number;
+      durationMs?: number;
+      timedOut?: boolean;
     };
 
-/** 渲染块：由事件流还原出的「段落 / 思考 / 工具」序列 */
+/** 渲染块：由事件流还原出的「段落 / 思考 / 工具 / 图片」序列 */
 type MessageBlock =
-  | { type: 'thought'; text: string }
+  | { type: 'thought'; text: string; durationMs?: number }
   | { type: 'content'; text: string }
   | { type: 'images'; urls: string[] }
   | {
@@ -57,6 +84,8 @@ type MessageBlock =
       name: string;
       args: Record<string, unknown>;
       result?: string;
+      durationMs?: number;
+      timedOut?: boolean;
     };
 
 /** 生成耗时格式化：<60s 显示 X.Xs，否则显示 m:ss */
@@ -96,8 +125,16 @@ function buildMessageBlocks(msg: ChatMsg): MessageBlock[] {
         else blocks.push({ type: 'content', text: ev.content });
       } else if (ev.type === 'thought') {
         const last = blocks[blocks.length - 1];
-        if (last?.type === 'thought') last.text += ev.content;
-        else blocks.push({ type: 'thought', text: ev.content });
+        if (last?.type === 'thought') {
+          last.text += ev.content;
+          if (ev.durationMs != null) last.durationMs = ev.durationMs;
+        } else {
+          blocks.push({
+            type: 'thought',
+            text: ev.content,
+            durationMs: ev.durationMs,
+          });
+        }
       } else if (ev.type === 'tool_call') {
         blocks.push({
           type: 'tool',
@@ -105,6 +142,8 @@ function buildMessageBlocks(msg: ChatMsg): MessageBlock[] {
           name: ev.name,
           args: ev.args,
           result: ev.result,
+          durationMs: ev.durationMs,
+          timedOut: ev.timedOut,
         });
       }
     }
@@ -118,243 +157,288 @@ function buildMessageBlocks(msg: ChatMsg): MessageBlock[] {
   return blocks;
 }
 
-/** 工具操作图标 */
-function toolIcon(name: string): string {
-  switch (name) {
-    case 'read_file':
-    case 'list_dir':
-      return '📖';
-    case 'write_file':
-    case 'edit_file':
-    case 'apply_patch':
-      return '✏️';
-    case 'delete_file':
-      return '🗑️';
-    case 'move_file':
-      return '📦';
-    case 'create_directory':
-      return '📁';
-    case 'search_files':
-    case 'glob':
-      return '🔍';
-    case 'run_terminal':
-      return '💻';
-    case 'http_request':
-      return '🌐';
-    case 'git_status':
-    case 'git_diff':
-      return '🌿';
-    default:
-      return name.startsWith('mcp_') ? '🔌' : '🔧';
-  }
+const TOOL_ERROR_PREFIX_RE = /^(?:文件不存在：|工具执行出错：|路径不存在：|源文件不存在：|二进制文件，无法读取：|拒绝：)/;
+
+function normalizeChangePath(p: string): string {
+  return p.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
 }
 
-/** 工具操作摘要：把入参提炼成一行可读描述 */
-function toolSummary(name: string, args?: Record<string, unknown>): string {
-  const a = (args ?? {}) as Record<string, unknown>;
-  const s = (v: unknown) => (typeof v === 'string' ? v : '');
-  switch (name) {
-    case 'read_file':
-      return `读取 ${s(a.path)}`;
-    case 'write_file':
-      return `写入 ${s(a.path)}`;
-    case 'edit_file':
-      return `编辑 ${s(a.path)}`;
-    case 'apply_patch': {
-      const edits = Array.isArray(a.edits) ? (a.edits as unknown[]) : [];
-      return `应用补丁 ${edits.length} 处`;
-    }
-    case 'delete_file':
-      return `删除 ${s(a.path)}`;
-    case 'move_file':
-      return `移动 ${s(a.from)} → ${s(a.to)}`;
-    case 'create_directory':
-      return `创建目录 ${s(a.path)}`;
-    case 'list_dir':
-      return `列出 ${s(a.path)}`;
-    case 'search_files':
-      return `搜索 /${s(a.pattern)}/`;
-    case 'glob':
-      return `查找文件 ${s(a.pattern)}`;
-    case 'run_terminal':
-      return `执行 ${s(a.command)}`;
-    case 'http_request':
-      return `${s(a.method) || 'GET'} ${s(a.url)}`;
-    case 'git_status':
-      return 'git status';
-    case 'git_diff':
-      return `git diff ${s(a.path ?? '')}`.trim();
-    default:
-      return name.startsWith('mcp_')
-        ? `MCP · ${name.slice(4).replace(/_/g, '/')}`
-        : name;
-  }
-}
-
-/** 工具操作块：整条头部可点击展开/收起，箭头只是状态指示（默认折叠） */
-function ToolActivityBlock({
-  block,
-}: {
-  block: Extract<MessageBlock, { type: 'tool' }>;
-}) {
-  const [open, setOpen] = useState(false);
-  const expandable = block.result !== undefined;
-  const toggle = () => setOpen((v) => !v);
-  return (
-    <div className="tool-activity">
-      <div
-        className={`tool-activity-head${expandable ? ' clickable' : ''}`}
-        onClick={expandable ? toggle : undefined}
-        role={expandable ? 'button' : undefined}
-        tabIndex={expandable ? 0 : undefined}
-        aria-expanded={expandable ? open : undefined}
-        aria-label={expandable ? (open ? '收起结果' : '展开结果') : undefined}
-        title={expandable ? (open ? '收起结果' : '展开结果') : undefined}
-        onKeyDown={
-          expandable
-            ? (e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  toggle();
-                }
-              }
-            : undefined
-        }
-      >
-        <span className="tool-icon">{toolIcon(block.name)}</span>
-        <span className="tool-summary">
-          {toolSummary(block.name, block.args)}
-        </span>
-        {expandable ? (
-          <span className={`tool-toggle${open ? ' open' : ''}`}>
-            <svg
-              viewBox="0 0 16 16"
-              width="12"
-              height="12"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden
-            >
-              <path d="m6 4 4 4-4 4" />
-            </svg>
-          </span>
-        ) : (
-          <span className="tool-pending">
-            <span className="gen-dot" />
-            <span className="gen-dot" />
-            <span className="gen-dot" />
-          </span>
-        )}
-      </div>
-      {expandable && open ? (
-        <div className="tool-result">
-          <pre>{block.result}</pre>
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-/**
- * 思考块：一个最大高度的可折叠窗口。
- * 流式思考时自动展开（内部滚动跟随最新内容），思考结束自动折叠，头部可随时手动开合。
- */
-function ThoughtBlock({
-  text,
-  streaming,
-}: {
-  text: string;
-  streaming: boolean;
-}) {
-  const [open, setOpen] = useState(streaming);
-  const bodyRef = useRef<HTMLPreElement>(null);
-  /** 是否跟随最新思考内容：用户手动上滚后停止，滚回底部恢复 */
-  const followBottomRef = useRef(true);
-
-  useEffect(() => {
-    setOpen(streaming);
-    if (streaming) followBottomRef.current = true;
-  }, [streaming]);
-
-  // 展开且仍在思考时，窗口内部自动贴底，保证看到最新思考内容；
-  // 但用户已经向上滚动查看旧内容时不再抢滚动位置。
-  useEffect(() => {
-    if (!open || !streaming || !followBottomRef.current) return;
-    const el = bodyRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [text, open, streaming]);
-
-  const handleThoughtScroll = () => {
-    const el = bodyRef.current;
-    if (!el) return;
-    followBottomRef.current =
-      el.scrollHeight - el.scrollTop - el.clientHeight < 8;
+/** 从本轮事件流里收集成功触达过的文件路径，辅助匹配与同名消歧 */
+function collectToolFilePaths(events?: ChatEventItem[]): string[] {
+  if (!events?.length) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const push = (val: unknown) => {
+    if (typeof val !== 'string') return;
+    const clean = val.trim();
+    if (!clean) return;
+    const key = normalizeChangePath(clean).toLowerCase();
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    out.push(clean);
   };
 
+  for (const ev of events) {
+    if (ev.type !== 'tool_call') continue;
+    if (ev.result && TOOL_ERROR_PREFIX_RE.test(ev.result.trim())) continue;
+    if (
+      ev.name === 'read_file' ||
+      ev.name === 'write_file' ||
+      ev.name === 'edit_file'
+    ) {
+      push(ev.args?.path);
+    } else if (ev.name === 'apply_patch') {
+      const edits = Array.isArray(ev.args?.edits) ? ev.args.edits : [];
+      for (const edit of edits) {
+        if (edit && typeof edit === 'object') {
+          push((edit as Record<string, unknown>).path);
+        }
+      }
+    } else if (ev.name === 'move_file') {
+      push(ev.args?.to);
+    }
+  }
+  return out;
+}
+
+/** 在合并后的本轮改动里查找匹配条目（精确 → 唯一后缀，优先区分大小写） */
+function matchFileChange(
+  raw: string,
+  latestChanges: FileChange[],
+): FileChange | null {
+  const clean = normalizeFileCandidate(raw);
+  if (!clean || !latestChanges.length) return null;
+  const suffix = `/${clean}`;
+  const cleanLower = clean.toLowerCase();
+  const suffixLower = `/${cleanLower}`;
+
+  const exact: FileChange[] = [];
+  const suf: FileChange[] = [];
+  const exactCi: FileChange[] = [];
+  const sufCi: FileChange[] = [];
+
+  for (const c of latestChanges) {
+    const cp = normalizeChangePath(c.path);
+    if (!cp) continue;
+    if (cp === clean) exact.push(c);
+    else if (cp.endsWith(suffix)) suf.push(c);
+    else {
+      const cpLower = cp.toLowerCase();
+      if (cpLower === cleanLower) exactCi.push(c);
+      else if (cpLower.endsWith(suffixLower)) sufCi.push(c);
+    }
+  }
+
+  if (exact.length === 1) return exact[0];
+  if (suf.length === 1) return suf[0];
+  if (exactCi.length === 1) return exactCi[0];
+  if (sufCi.length === 1) return sufCi[0];
+  return null;
+}
+
+function FileChip({
+  label,
+  iconPath,
+  title,
+  onClick,
+}: {
+  label: string;
+  iconPath: string;
+  title: string;
+  onClick: () => void;
+}) {
+  const iconKind = fileIconKind(iconPath);
   return (
-    <div className={`thought${open ? ' open' : ''}`}>
-      <button
-        type="button"
-        className="thought-head"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        title={open ? '收起思考' : '展开思考'}
-      >
-        <span className="thought-icon">💭</span>
-        <span className="thought-title">
-          {streaming ? '答案正在系鞋带，马上跑过来…' : '已思考'}
-        </span>
-        <span className={`thought-toggle${open ? ' open' : ''}`}>
-          <svg
-            viewBox="0 0 16 16"
-            width="12"
-            height="12"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden
-          >
-            <path d="m6 4 4 4-4 4" />
-          </svg>
-        </span>
-      </button>
-      {open ? (
-        <pre
-          className="thought-body"
-          ref={bodyRef}
-          onScroll={handleThoughtScroll}
+    <button
+      type="button"
+      className="md-file-chip"
+      title={title}
+      onClick={onClick}
+    >
+      {iconKind !== 'default' ? (
+        <span
+          className={`editor-file-icon editor-file-icon-${iconKind}`}
+          aria-hidden="true"
         >
-          {text}
-        </pre>
+          {fileIconLabel(iconPath)}
+        </span>
       ) : null}
+      <span>{label}</span>
+    </button>
+  );
+}
+
+function renderMarkdownBlock(
+  text: string,
+  key: string,
+  onOpenBrowser?: (url: string) => void,
+  onOpenFile?: (path: string, fallbackDiff?: FileChange) => void,
+  onSelectDiff?: (c: FileChange, list?: FileChange[]) => void,
+  workspaceFiles: string[] = [],
+  latestChanges: FileChange[] = [],
+  toolFilePaths: string[] = [],
+  preferredPaths: string[] = [],
+) {
+  return (
+    <div key={key} className="content markdown">
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          a: ({ href, children }) => (
+            <a
+              href={href}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => {
+                // 本机地址：点击用内置浏览器打开，避免把主窗口导航走
+                if (
+                  href &&
+                  onOpenBrowser &&
+                  /^https?:\/\/(localhost|127\.0\.0\.1)/.test(href)
+                ) {
+                  e.preventDefault();
+                  onOpenBrowser(href);
+                }
+              }}
+            >
+              {children}
+            </a>
+          ),
+          code: ({ className, children, ...props }) => {
+            const raw =
+              typeof children === 'string'
+                ? children
+                : Array.isArray(children) &&
+                    children.every((c) => typeof c === 'string')
+                  ? children.join('')
+                  : null;
+            if (raw !== null && !className && !raw.includes('\n')) {
+              const label = raw.trim();
+              const matchedChange = matchFileChange(raw, latestChanges);
+              if (matchedChange) {
+                if (
+                  (matchedChange.pending || matchedChange.kind === 'deleted') &&
+                  onSelectDiff
+                ) {
+                  return (
+                    <FileChip
+                      label={label}
+                      iconPath={matchedChange.path}
+                      title={
+                        matchedChange.pending
+                          ? `查看待确认改动：${matchedChange.path}`
+                          : `查看已删除改动：${matchedChange.path}`
+                      }
+                      onClick={() => onSelectDiff(matchedChange, latestChanges)}
+                    />
+                  );
+                }
+                const livePath = resolveWorkspacePath(
+                  matchedChange.path,
+                  workspaceFiles,
+                  preferredPaths,
+                );
+                const targetPath = livePath ?? matchedChange.path;
+                const hasSnapshot =
+                  matchedChange.after !== undefined ||
+                  matchedChange.before !== undefined;
+                if (onOpenFile) {
+                  return (
+                    <FileChip
+                      label={label}
+                      iconPath={targetPath}
+                      title={`打开 ${targetPath}`}
+                      onClick={() =>
+                        onOpenFile(
+                          targetPath,
+                          hasSnapshot ? matchedChange : undefined,
+                        )
+                      }
+                    />
+                  );
+                }
+                if (onSelectDiff && hasSnapshot) {
+                  return (
+                    <FileChip
+                      label={label}
+                      iconPath={matchedChange.path}
+                      title={`查看改动：${matchedChange.path}`}
+                      onClick={() => onSelectDiff(matchedChange, latestChanges)}
+                    />
+                  );
+                }
+              } else {
+                const livePath = resolveWorkspacePath(
+                  raw,
+                  workspaceFiles,
+                  preferredPaths,
+                );
+                if (livePath && onOpenFile) {
+                  return (
+                    <FileChip
+                      label={label}
+                      iconPath={livePath}
+                      title={`打开 ${livePath}`}
+                      onClick={() => onOpenFile(livePath)}
+                    />
+                  );
+                }
+                const toolPath = matchUniquePath(raw, toolFilePaths);
+                if (toolPath && onOpenFile) {
+                  return (
+                    <FileChip
+                      label={label}
+                      iconPath={toolPath}
+                      title={`打开 ${toolPath}`}
+                      onClick={() => onOpenFile(toolPath)}
+                    />
+                  );
+                }
+              }
+            }
+            return (
+              <code className={className} {...props}>
+                {children}
+              </code>
+            );
+          },
+        }}
+      >
+        {text}
+      </ReactMarkdown>
     </div>
   );
 }
 
-/** 单条消息：按事件流顺序渲染段落 / 思考 / 工具 / 图片（memo 避免流式刷新时整列表重渲染） */
+/** 单条消息：把思考与工具调用合并为可折叠过程组，仅保留最终结论在组外 */
 export const ChatMessage = memo(function ChatMessage({
   msg,
   streaming,
   isLatest = false,
+  hasPendingClarification = false,
+  workspaceFiles = [],
+  activeDiff,
+  onOpenFile,
   onOpenBrowser,
   onSelectDiff,
   onApplyDiff,
   onRevertChanges,
-  onSaveChanges,
+  onSaveChanges: _onSaveChanges,
   onApplyPending,
   onRevertPending,
 }: {
   msg: ChatMsg;
   streaming: boolean;
-  /** 是否为当前正在生成的最后一条消息（决定思考窗口是否自动展开） */
+  /** 是否为当前正在生成的最后一条消息 */
   isLatest?: boolean;
+  /** 当前是否存在激活中的内联提问卡（用于避免重复展示占位条目） */
+  hasPendingClarification?: boolean;
+  /** 工作区全部文件列表（用于识别总结里的可点击文件 chip） */
+  workspaceFiles?: string[];
+  activeDiff?: FileChange | null;
+  onOpenFile?: (path: string, fallbackDiff?: FileChange) => void;
   onOpenBrowser?: (url: string) => void;
-  onSelectDiff?: (c: FileChange) => void;
+  onSelectDiff?: (c: FileChange, list?: FileChange[]) => void;
   onApplyDiff?: (path: string, content: string) => void;
   onRevertChanges?: (changes: FileChange[]) => void;
   onSaveChanges?: () => void;
@@ -415,74 +499,79 @@ export const ChatMessage = memo(function ChatMessage({
       )}
     </button>
   );
+  const aggregatedChanges = useMemo(
+    () => aggregateChanges(msg.changes),
+    [msg.changes],
+  );
+  const latestChanges = useMemo(
+    () => aggregatedChanges.map((item) => item.change),
+    [aggregatedChanges],
+  );
   const pendingChanges = useMemo(
-    () => msg.changes?.filter((c) => c.pending) ?? [],
-    [msg.changes],
+    () => latestChanges.filter((c) => c.pending),
+    [latestChanges],
   );
-  /** 每个改动文件的增删行数（用于消息内联摘要） */
-  const changesWithStats = useMemo(
-    () =>
-      (msg.changes ?? []).map((c) => {
-        const diffs = diffLines(c.before ?? '', c.after ?? '');
-        return {
-          change: c,
-          added: diffs.filter((d) => d.type === 'add').length,
-          deleted: diffs.filter((d) => d.type === 'del').length,
-        };
-      }),
-    [msg.changes],
+  const totalAdded = useMemo(
+    () => aggregatedChanges.reduce((sum, item) => sum + item.added, 0),
+    [aggregatedChanges],
   );
-  return (
-    <div className={`msg msg-${msg.role}`}>
-      {blocks.map((block, i) => {
+  const totalDeleted = useMemo(
+    () => aggregatedChanges.reduce((sum, item) => sum + item.deleted, 0),
+    [aggregatedChanges],
+  );
+  const toolFilePaths = useMemo(
+    () => collectToolFilePaths(msg.events),
+    [msg.events],
+  );
+  const preferredPaths = useMemo(() => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const p of [
+      ...latestChanges.map((c) => c.path),
+      ...toolFilePaths,
+    ]) {
+      const key = normalizeChangePath(p).toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push(p);
+    }
+    return out;
+  }, [latestChanges, toolFilePaths]);
+
+  const runMetaNotes = useMemo(() => {
+    const out: string[] = [];
+    for (const b of blocks) {
+      if (b.type !== 'thought') continue;
+      const { meta } = splitSystemMetaThought(collapseBlankLines(b.text));
+      if (meta && !out.includes(meta)) out.push(meta);
+    }
+    return out;
+  }, [blocks]);
+
+  const renderedBlocks = useMemo(() => {
+    const elements: ReactNode[] = [];
+    if (msg.role === 'user') {
+      blocks.forEach((block, i) => {
         if (block.type === 'content') {
           const text = collapseBlankLines(block.text);
-          return text ? (
-            <div key={i} className="content markdown">
-              <ReactMarkdown
-                remarkPlugins={[remarkGfm]}
-                components={{
-                  a: ({ href, children }) => (
-                    <a
-                      href={href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={(e) => {
-                        // 本机地址：点击用内置浏览器打开，避免把主窗口导航走
-                        if (
-                          href &&
-                          onOpenBrowser &&
-                          /^https?:\/\/(localhost|127\.0\.0\.1)/.test(href)
-                        ) {
-                          e.preventDefault();
-                          onOpenBrowser(href);
-                        }
-                      }}
-                    >
-                      {children}
-                    </a>
-                  ),
-                }}
-              >
-                {text}
-              </ReactMarkdown>
-            </div>
-          ) : null;
-        }
-        if (block.type === 'thought') {
-          const text = collapseBlankLines(block.text);
-          // 仅当思考仍在进行（当前消息且思考块是最后一个块）时自动展开，否则折叠
-          return text ? (
-            <ThoughtBlock
-              key={i}
-              text={text}
-              streaming={streaming && isLatest && i === blocks.length - 1}
-            />
-          ) : null;
-        }
-        if (block.type === 'images') {
-          return (
-            <div key={i} className="message-images">
+          if (text) {
+            elements.push(
+              renderMarkdownBlock(
+                text,
+                `u-${i}`,
+                onOpenBrowser,
+                onOpenFile,
+                onSelectDiff,
+                workspaceFiles,
+                latestChanges,
+                toolFilePaths,
+                preferredPaths,
+              ),
+            );
+          }
+        } else if (block.type === 'images') {
+          elements.push(
+            <div key={`u-img-${i}`} className="message-images">
               {block.urls.map((url, j) => (
                 <img
                   key={j}
@@ -493,11 +582,167 @@ export const ChatMessage = memo(function ChatMessage({
                   onClick={() => setPreviewIndex(j)}
                 />
               ))}
-            </div>
+            </div>,
           );
         }
-        return <ToolActivityBlock key={i} block={block} />;
-      })}
+      });
+      return elements;
+    }
+
+    // 找到最后一个思考/工具调用索引：之前的归为「过程」，之后的归为「最终结论」
+    let lastProcessIdx = -1;
+    for (let i = 0; i < blocks.length; i++) {
+      const blk = blocks[i];
+      if (blk.type === 'tool') {
+        lastProcessIdx = i;
+      } else if (blk.type === 'thought') {
+        const { rest } = splitSystemMetaThought(collapseBlankLines(blk.text));
+        if (rest) lastProcessIdx = i;
+      }
+    }
+
+    const hasFinalContent = blocks
+      .slice(lastProcessIdx + 1)
+      .some((b) => b.type === 'content' && collapseBlankLines(b.text).length > 0);
+
+    let stepBucket: ProcessItem[] = [];
+    let attachedChanges = false;
+    const flushSteps = (
+      key: string,
+      activeStreaming: boolean,
+      attachSummaryMeta: boolean,
+    ) => {
+      if (!stepBucket.length) return;
+      const useMeta = attachSummaryMeta && !attachedChanges;
+      if (useMeta) attachedChanges = true;
+      elements.push(
+        <ProcessStepsGroup
+          key={key}
+          items={stepBucket}
+          activeStreaming={activeStreaming}
+          changes={useMeta ? msg.changes : undefined}
+          totalDurationMs={useMeta ? msg.durationMs : undefined}
+          workspaceFiles={workspaceFiles}
+          onOpenFile={onOpenFile}
+          onSelectDiff={onSelectDiff}
+        />,
+      );
+      stepBucket = [];
+    };
+
+    for (let i = 0; i <= lastProcessIdx; i++) {
+      const b = blocks[i];
+      if (b.type === 'tool' && b.name === 'ask_user') {
+        flushSteps(`steps-before-${i}`, false, false);
+        if (
+          b.result === undefined &&
+          !b.timedOut &&
+          hasPendingClarification &&
+          streaming &&
+          isLatest
+        ) {
+          continue;
+        }
+        elements.push(
+          <AskUserHistoryCard
+            key={`ask-${b.index}-${i}`}
+            question={String(b.args?.question ?? '')}
+            result={b.result}
+            timedOut={b.timedOut}
+          />,
+        );
+      } else if (b.type === 'thought') {
+        const { rest } = splitSystemMetaThought(collapseBlankLines(b.text));
+        if (rest) {
+          stepBucket.push({
+            type: 'thought',
+            text: rest,
+            durationMs: b.durationMs,
+          });
+        }
+      } else if (b.type === 'tool') {
+        stepBucket.push({
+          type: 'tool',
+          index: b.index,
+          name: b.name,
+          args: b.args,
+          result: b.result,
+          durationMs: b.durationMs,
+        });
+      } else if (b.type === 'content') {
+        const text = collapseBlankLines(b.text);
+        if (text) stepBucket.push({ type: 'note', text });
+      }
+    }
+    flushSteps(
+      'steps-tail',
+      streaming && isLatest && !hasFinalContent && !hasPendingClarification,
+      true,
+    );
+
+    for (let i = lastProcessIdx + 1; i < blocks.length; i++) {
+      const b = blocks[i];
+      if (b.type === 'content') {
+        const text = collapseBlankLines(b.text);
+        if (text) {
+          elements.push(
+            renderMarkdownBlock(
+              text,
+              `out-${i}`,
+              onOpenBrowser,
+              onOpenFile,
+              onSelectDiff,
+              workspaceFiles,
+              latestChanges,
+              toolFilePaths,
+              preferredPaths,
+            ),
+          );
+        }
+      } else if (b.type === 'images') {
+        elements.push(
+          <div key={`img-${i}`} className="message-images">
+            {b.urls.map((url, j) => (
+              <img
+                key={j}
+                src={url}
+                alt={`图片 ${j + 1}`}
+                className="message-image"
+                style={{ cursor: 'zoom-in' }}
+                onClick={() => setPreviewIndex(j)}
+              />
+            ))}
+          </div>,
+        );
+      }
+    }
+
+    return elements;
+  }, [
+    blocks,
+    msg.role,
+    msg.changes,
+    msg.durationMs,
+    streaming,
+    isLatest,
+    hasPendingClarification,
+    onOpenBrowser,
+    onOpenFile,
+    onSelectDiff,
+    workspaceFiles,
+    latestChanges,
+    toolFilePaths,
+    preferredPaths,
+  ]);
+
+  return (
+    <div className={`msg msg-${msg.role}`}>
+      {msg.role === 'assistant' && runMetaNotes.length ? (
+        <div className="msg-meta msg-meta-top msg-run-meta">
+          {runMetaNotes.join(' · ')}
+        </div>
+      ) : null}
+      {renderedBlocks}
       {msg.role === 'assistant' && msg.tokens != null && !streaming ? (
         <div className="msg-meta msg-meta-bottom">
           <span className="msg-stats">
@@ -518,7 +763,7 @@ export const ChatMessage = memo(function ChatMessage({
           {statsReady ? copyButton : null}
         </div>
       ) : null}
-      {msg.changes?.length ? (
+      {aggregatedChanges.length ? (
         <div className="message-changes">
           <div className="message-changes-title">
             <button
@@ -550,96 +795,163 @@ export const ChatMessage = memo(function ChatMessage({
               aria-expanded={changesOpen}
               title={changesOpen ? '收起改动列表' : '展开改动列表'}
             >
-              {pendingChanges.length
-                ? `${pendingChanges.length} 个文件待确认`
-                : `${msg.changes.length} 个文件已修改`}
+              <span>
+                {pendingChanges.length
+                  ? `${pendingChanges.length} 个文件待确认`
+                  : `${aggregatedChanges.length} 个文件`}
+              </span>
+              <span className="message-changes-totals">
+                <span className="changes-added">+{totalAdded}</span>
+                <span className="changes-deleted">-{totalDeleted}</span>
+              </span>
             </button>
-            {pendingChanges.length ? (
-              <>
-                <button
-                  type="button"
-                  className="message-changes-save"
-                  onClick={() =>
-                    onApplyPending
-                      ? onApplyPending(pendingChanges)
-                      : pendingChanges.forEach((c) =>
-                          onApplyDiff?.(c.path, c.after ?? ''),
-                        )
-                  }
-                  title="确认写入文件"
-                >
-                  确认写入
-                </button>
-                <button
-                  type="button"
-                  className="message-changes-revert"
-                  onClick={() =>
-                    onRevertPending
-                      ? onRevertPending(pendingChanges)
-                      : pendingChanges.forEach((c) =>
-                          onApplyDiff?.(c.path, c.before ?? ''),
-                        )
-                  }
-                  title="取消改动，恢复为修改前"
-                >
-                  取消
-                </button>
-              </>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  className="message-changes-save"
-                  onClick={() => onSaveChanges?.()}
-                  title="保存全部改动（写入文件）"
-                >
-                  保存改动
-                </button>
+            <div className="message-changes-actions">
+              {pendingChanges.length ? (
+                <>
+                  <button
+                    type="button"
+                    className="message-changes-save"
+                    onClick={() =>
+                      onApplyPending
+                        ? onApplyPending(pendingChanges)
+                        : pendingChanges.forEach((c) =>
+                            onApplyDiff?.(c.path, c.after ?? ''),
+                          )
+                    }
+                    title="确认并将全部待确认改动写入磁盘"
+                  >
+                    确认写入
+                  </button>
+                  <button
+                    type="button"
+                    className="message-changes-revert"
+                    onClick={() =>
+                      onRevertPending
+                        ? onRevertPending(pendingChanges)
+                        : pendingChanges.forEach((c) =>
+                            onApplyDiff?.(c.path, c.before ?? ''),
+                          )
+                    }
+                    title="放弃全部待确认改动"
+                  >
+                    全部放弃
+                  </button>
+                </>
+              ) : (
                 <button
                   type="button"
                   className="message-changes-revert"
                   onClick={() =>
                     onRevertChanges
-                      ? onRevertChanges(msg.changes ?? [])
-                      : msg.changes?.forEach((c) =>
+                      ? onRevertChanges(latestChanges)
+                      : latestChanges.forEach((c) =>
                           onApplyDiff?.(c.path, c.before ?? ''),
                         )
                   }
-                  title="放弃全部改动，恢复为修改前"
+                  title="回滚本轮全部改动"
                 >
                   全部回滚
                 </button>
-              </>
-            )}
+              )}
+            </div>
           </div>
           {changesOpen ? (
             <ul className="message-changes-list">
-              {changesWithStats.map(({ change: c, added, deleted }, i) => (
-                <li key={`${c.kind}-${c.path}-${i}`}>
-                  <div className="message-change-row">
-                    <span className="message-change-file">
-                      <span className={`badge badge-${c.kind}`}>
+              {aggregatedChanges.map(({ change: c, added, deleted }, i) => {
+                const { name, dir } = splitPathParts(c.path);
+                const blocks = changeRatioBlocks(added, deleted);
+                const isActive =
+                  activeDiff?.path === c.path && activeDiff?.kind === c.kind;
+                const revertTip = c.pending
+                  ? '放弃此文件改动'
+                  : c.kind === 'created'
+                    ? '删除此文件'
+                    : c.kind === 'deleted'
+                      ? '恢复此文件'
+                      : '还原此文件';
+                return (
+                  <li key={`${c.kind}-${c.path}-${i}`}>
+                    <div
+                      className={`message-change-row${isActive ? ' active' : ''}`}
+                      role="button"
+                      tabIndex={0}
+                      title={`点击查看差异：${c.path}`}
+                      onClick={() => onSelectDiff?.(c, latestChanges)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onSelectDiff?.(c, latestChanges);
+                        }
+                      }}
+                    >
+                      <span
+                        className={`badge badge-${c.kind}`}
+                        title={changeTitle(c.kind)}
+                      >
                         {changeLabel(c.kind)}
                       </span>
-                      <span className="message-changes-path">{c.path}</span>
-                    </span>
-                    <span className="message-change-stats">
-                      <span className="changes-added">+{added}</span>
-                      <span className="changes-deleted">-{deleted}</span>
-                    </span>
-                    <button
-                      type="button"
-                      className="message-change-view"
-                      onClick={() => onSelectDiff?.(c)}
-                    >
-                      View Diff
-                    </button>
-                    {c.pending ? (
-                      <span className="message-changes-pending">待确认</span>
-                    ) : null}
-                  </div>
-                </li>
-              ))}
+                      <span className="change-path-wrap">
+                        <span className="change-file-name">{name}</span>
+                        {dir ? (
+                          <span className="change-file-dir">{dir}</span>
+                        ) : null}
+                      </span>
+                      {c.pending ? (
+                        <span className="message-changes-pending">待确认</span>
+                      ) : null}
+                      <span className="message-change-stats">
+                        {added > 0 || c.kind === 'created' ? (
+                          <span className="changes-added">+{added}</span>
+                        ) : null}
+                        {deleted > 0 || c.kind === 'deleted' ? (
+                          <span className="changes-deleted">-{deleted}</span>
+                        ) : null}
+                      </span>
+                      <span
+                        className="change-bar"
+                        aria-hidden="true"
+                        title={`+${added} -${deleted}`}
+                      >
+                        {blocks.map((kind, bi) => (
+                          <span key={bi} className={`change-bar-seg ${kind}`} />
+                        ))}
+                      </span>
+                      <button
+                        type="button"
+                        className="change-row-revert"
+                        title={revertTip}
+                        aria-label={revertTip}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (c.pending) {
+                            if (onRevertPending) onRevertPending([c]);
+                            else onApplyDiff?.(c.path, c.before ?? '');
+                          } else if (onRevertChanges) {
+                            onRevertChanges([c]);
+                          } else {
+                            onApplyDiff?.(c.path, c.before ?? '');
+                          }
+                        }}
+                      >
+                        <svg
+                          viewBox="0 0 16 16"
+                          width="12"
+                          height="12"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.6"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <path d="M3.5 6.5H10a3.5 3.5 0 1 1 0 7H6.5" />
+                          <path d="M6 4 3.5 6.5 6 9" />
+                        </svg>
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           ) : null}
         </div>
