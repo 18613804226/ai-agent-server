@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
 import { ActivityBar, type SidebarView } from './components/ActivityBar';
@@ -155,6 +156,7 @@ export function App() {
   const [chatWidth, setChatWidth] = useState(
     () => Number(localStorage.getItem('editor_chat_width')) || 400,
   );
+  const layoutRef = useRef<HTMLDivElement>(null);
   const chatRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const editorRef = useRef<CodeEditorHandle | null>(null);
@@ -801,41 +803,78 @@ export function App() {
     };
   }, [tabContextMenu]);
 
-  useEffect(() => {
-    localStorage.setItem('editor_sidebar_width', String(sidebarWidth));
-  }, [sidebarWidth]);
-
-  useEffect(() => {
-    localStorage.setItem('editor_chat_width', String(chatWidth));
-  }, [chatWidth]);
-
   const startDrag = (
     event: ReactMouseEvent,
     target: 'sidebar' | 'chat',
   ) => {
     event.preventDefault();
+    const resizerEl = event.currentTarget as HTMLElement;
+    const layoutEl = layoutRef.current;
     const startX = event.clientX;
-    const startSidebar = sidebarWidth;
-    const startChat = chatWidth;
+    const startWidth = target === 'sidebar' ? sidebarWidth : chatWidth;
     const min = target === 'sidebar' ? 180 : 280;
-    const max = target === 'sidebar' ? 480 : 720;
+    const max = Math.max(
+      min,
+      Math.min(
+        target === 'sidebar' ? 480 : 720,
+        window.innerWidth -
+          48 -
+          (target === 'sidebar' ? chatWidth : sidebarOpen ? sidebarWidth : 0) -
+          240,
+      ),
+    );
+    const cssVar = target === 'sidebar' ? '--sidebar-w' : '--chat-w';
+    let latestWidth = startWidth;
+    let rafId = 0;
+
+    document.body.classList.add('is-resizing-x');
+    resizerEl.classList.add('dragging');
+
+    const applyWidth = () => {
+      rafId = 0;
+      layoutEl?.style.setProperty(cssVar, `${latestWidth}px`);
+    };
 
     const onMove = (e: MouseEvent) => {
       const dx = e.clientX - startX;
-      if (target === 'sidebar') {
-        setSidebarWidth(Math.min(max, Math.max(min, startSidebar + dx)));
-      } else {
-        setChatWidth(Math.min(max, Math.max(min, startChat - dx)));
+      latestWidth = Math.round(
+        Math.min(
+          max,
+          Math.max(
+            min,
+            target === 'sidebar' ? startWidth + dx : startWidth - dx,
+          ),
+        ),
+      );
+      if (!rafId) {
+        rafId = requestAnimationFrame(applyWidth);
       }
     };
+
     const onUp = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      layoutEl?.style.setProperty(cssVar, `${latestWidth}px`);
+      document.body.classList.remove('is-resizing-x');
+      resizerEl.classList.remove('dragging');
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
-      document.body.style.userSelect = '';
+      window.removeEventListener('blur', onUp);
+
+      if (target === 'sidebar') {
+        setSidebarWidth(latestWidth);
+        localStorage.setItem('editor_sidebar_width', String(latestWidth));
+      } else {
+        setChatWidth(latestWidth);
+        localStorage.setItem('editor_chat_width', String(latestWidth));
+      }
     };
-    document.body.style.userSelect = 'none';
+
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
+    window.addEventListener('blur', onUp);
   };
 
   const askAI = (path: string, selection?: string) => {
@@ -1195,12 +1234,17 @@ export function App() {
       ) : null}
 
       <div
+        ref={layoutRef}
         className="layout"
-        style={{
-          gridTemplateColumns: sidebarOpen
-            ? `48px ${sidebarWidth}px 0px minmax(0, 1fr) 0px ${chatWidth}px`
-            : `48px minmax(0, 1fr) 0px ${chatWidth}px`,
-        }}
+        style={
+          {
+            '--sidebar-w': `${sidebarWidth}px`,
+            '--chat-w': `${chatWidth}px`,
+            gridTemplateColumns: sidebarOpen
+              ? '48px var(--sidebar-w) 0px minmax(0, 1fr) 0px var(--chat-w)'
+              : '48px minmax(0, 1fr) 0px var(--chat-w)',
+          } as CSSProperties
+        }
       >
         <ActivityBar
           activeView={sidebarView}

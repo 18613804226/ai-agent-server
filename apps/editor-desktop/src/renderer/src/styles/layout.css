@@ -324,8 +324,30 @@
   transition: background 0.15s;
 }
 
-.resizer:hover::before {
+.resizer:hover::before,
+.resizer.dragging::before {
   background: var(--accent);
+}
+
+body.is-resizing-x,
+body.is-resizing-x * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+body.is-resizing-x .layout > :not(.resizer) {
+  pointer-events: none !important;
+}
+
+body.is-resizing-y,
+body.is-resizing-y * {
+  cursor: row-resize !important;
+  user-select: none !important;
+}
+
+body.is-resizing-y iframe,
+body.is-resizing-y webview {
+  pointer-events: none !important;
 }
 
 /* ---------- activity bar ---------- */

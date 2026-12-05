@@ -587,13 +587,19 @@ textarea {
   font: inherit;
 }
 
-button:focus-visible,
-input:focus-visible,
-select:focus-visible,
+button:not(.select-trigger):focus-visible,
+input[type='checkbox']:focus-visible,
+input[type='radio']:focus-visible,
 a:focus-visible,
 summary:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+input:not([type='checkbox']):not([type='radio']):focus-visible,
+select:focus-visible,
+.select-trigger:focus-visible {
+  outline: none;
 }
 
 button:disabled {

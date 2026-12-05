@@ -214,6 +214,7 @@ export function EditorPane({
     null,
   );
   const [dbStatus, setDbStatus] = useState<DatabaseStatusInfo | null>(null);
+  const editorMainRef = useRef<HTMLElement>(null);
   const tabsRef = useRef<HTMLDivElement>(null);
   const activeTab = editorTabs.find((tab) => tab.path === activeFile);
 
@@ -258,28 +259,53 @@ export function EditorPane({
   /** 拖拽调整终端高度 */
   const startTerminalResize = (e: ReactMouseEvent) => {
     e.preventDefault();
+    const resizerEl = e.currentTarget as HTMLElement;
+    const termEl = editorMainRef.current?.querySelector<HTMLElement>('.terminal');
     const startY = e.clientY;
     const startHeight = terminalHeight;
+    let latestHeight = startHeight;
+    let rafId = 0;
+
+    document.body.classList.add('is-resizing-y');
+    resizerEl.classList.add('dragging');
+
+    const applyHeight = () => {
+      rafId = 0;
+      if (termEl) termEl.style.height = `${latestHeight}px`;
+    };
+
     const onMove = (ev: MouseEvent) => {
       const delta = startY - ev.clientY;
-      setTerminalHeight(Math.min(520, Math.max(120, startHeight + delta)));
+      latestHeight = Math.round(
+        Math.min(520, Math.max(120, startHeight + delta)),
+      );
+      if (!rafId) {
+        rafId = requestAnimationFrame(applyHeight);
+      }
     };
+
     const onUp = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      if (termEl) termEl.style.height = `${latestHeight}px`;
+      document.body.classList.remove('is-resizing-y');
+      resizerEl.classList.remove('dragging');
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
-      document.body.style.userSelect = '';
-      setTerminalHeight((h) => {
-        localStorage.setItem('editor_terminal_height', String(h));
-        return h;
-      });
+      window.removeEventListener('blur', onUp);
+      setTerminalHeight(latestHeight);
+      localStorage.setItem('editor_terminal_height', String(latestHeight));
     };
-    document.body.style.userSelect = 'none';
+
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
+    window.addEventListener('blur', onUp);
   };
 
   return (
-    <main className="editor">
+    <main ref={editorMainRef} className="editor">
       <div className="editor-tabbar">
         <div
           className="editor-tabs"

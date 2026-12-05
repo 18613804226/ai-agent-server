@@ -69,6 +69,10 @@ export function setupTooltips(): void {
   document.addEventListener(
     'pointerover',
     (e) => {
+      if (e.buttons !== 0) {
+        hide();
+        return;
+      }
       const target = findTarget(e.target);
       if (target === current) return;
       hide();

@@ -309,6 +309,7 @@ export function DatabasePanel({ onStatusChange }: DatabasePanelProps) {
 
   const [editorHeight, setEditorHeight] = useState(128);
   const workspaceCardRef = useRef<HTMLDivElement>(null);
+  const editorPaneRef = useRef<HTMLDivElement>(null);
 
   const flashNotice = useCallback((text: string) => {
     setCopyNotice(text);
@@ -667,23 +668,51 @@ export function DatabasePanel({ onStatusChange }: DatabasePanelProps) {
 
   const startSplitterDrag = (e: ReactMouseEvent<HTMLDivElement>) => {
     e.preventDefault();
+    const splitterEl = e.currentTarget;
+    const paneEl = editorPaneRef.current;
     const startY = e.clientY;
     const startHeight = editorHeight;
-    const cardHeight = workspaceCardRef.current?.getBoundingClientRect().height ?? 600;
+    const cardHeight =
+      workspaceCardRef.current?.getBoundingClientRect().height ?? 600;
     const maxHeight = Math.max(180, Math.round(cardHeight - 150));
+    let latestHeight = startHeight;
+    let rafId = 0;
+
+    document.body.classList.add('is-resizing-y');
+    splitterEl.classList.add('dragging');
+
+    const applyHeight = () => {
+      rafId = 0;
+      if (paneEl) paneEl.style.height = `${latestHeight}px`;
+    };
+
     const onMove = (ev: MouseEvent) => {
-      const next = Math.min(
+      latestHeight = Math.min(
         maxHeight,
         Math.max(72, Math.round(startHeight + ev.clientY - startY)),
       );
-      setEditorHeight(next);
+      if (!rafId) {
+        rafId = requestAnimationFrame(applyHeight);
+      }
     };
+
     const onUp = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      if (paneEl) paneEl.style.height = `${latestHeight}px`;
+      document.body.classList.remove('is-resizing-y');
+      splitterEl.classList.remove('dragging');
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('blur', onUp);
+      setEditorHeight(latestHeight);
     };
+
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
+    window.addEventListener('blur', onUp);
   };
 
   const copyCell = useCallback(
@@ -1070,6 +1099,7 @@ export function DatabasePanel({ onStatusChange }: DatabasePanelProps) {
           </div>
 
           <div
+            ref={editorPaneRef}
             className="db-editor-pane"
             style={{ height: `${editorHeight}px` }}
           >

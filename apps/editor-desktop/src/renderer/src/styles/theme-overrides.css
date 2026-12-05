@@ -326,14 +326,6 @@
   color: #fff;
 }
 
-/* 这些输入框已有自定义聚焦态，避免全局 focus-visible 再叠一圈外框 */
-.model-menu-search:focus-visible,
-.db-search-box input:focus-visible,
-.git-commit-input:focus-visible,
-.browser-toolbar input:focus-visible,
-.dialog-input:focus-visible {
-  outline: none;
-}
 /* ---------- 全局提示气泡（接管原生 title） ---------- */
 .app-tooltip {
   position: fixed;
