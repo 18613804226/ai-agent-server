@@ -25,6 +25,12 @@ export interface EditorTab {
   content: string;
   savedContent: string;
   missingError?: string;
+  kind?: 'text' | 'image';
+  imageUrl?: string;
+  imageSizeBytes?: number;
+  imageMime?: string;
+  /** 脏标签遇到外部磁盘变更时暂存的最新磁盘内容 */
+  diskConflictContent?: string;
 }
 
 export interface AgentBackend {
@@ -407,20 +413,125 @@ export function useAgentRun(deps: UseAgentRunDeps) {
     const displayQuery = session.input.trim();
     if ((!displayQuery && !session.images.length) || streaming) return;
 
-    // @path 引用的文件内容一起带给 agent
-    const mentionPaths = extractMentions(displayQuery);
+    // @git / @terminal / @db 上下文与 @path 引用的文件内容一起带给 agent
+    const mentionTokens = extractMentions(displayQuery);
     let agentQuery = displayQuery;
-    if (mentionPaths.length) {
-      const blocks: string[] = [];
-      for (const path of mentionPaths) {
-        try {
-          const content = await backend.workspace.readFile(path);
-          blocks.push(`--- ${path} ---\n${content.slice(0, 20000)}`);
-        } catch {
-          blocks.push(`--- ${path} ---\n（无法读取该文件）`);
+    if (mentionTokens.length) {
+      const SPECIAL_KEYS = new Set(['git', 'terminal', 'db']);
+      const contextKeys: string[] = [];
+      const mentionPaths: string[] = [];
+      for (const token of mentionTokens) {
+        const lower = token.toLowerCase();
+        if (SPECIAL_KEYS.has(lower)) {
+          if (!contextKeys.includes(lower)) contextKeys.push(lower);
+        } else {
+          mentionPaths.push(token);
         }
       }
-      agentQuery = `${displayQuery}\n\n【引用文件】\n${blocks.join('\n\n')}`;
+
+      const contextSections: string[] = [];
+      for (const key of contextKeys) {
+        if (key === 'git') {
+          if (typeof window.electron?.git?.contextSummary === 'function') {
+            try {
+              const res = await window.electron.git.contextSummary();
+              contextSections.push(`【@git 工作区改动】\n${res.summary}`);
+            } catch {
+              contextSections.push('【@git 工作区改动】\n（读取 Git 改动失败）');
+            }
+          } else {
+            contextSections.push(
+              '【@git 工作区改动】\n（Git 上下文接口暂不可用，请确认在本地模式运行或重启应用）',
+            );
+          }
+        } else if (key === 'terminal') {
+          if (typeof window.electron?.terminal?.recentOutput === 'function') {
+            try {
+              const out = await window.electron.terminal.recentOutput();
+              contextSections.push(
+                `【@terminal 最近终端输出】\n${out.trim() || '（暂无终端命令输出记录）'}`,
+              );
+            } catch {
+              contextSections.push(
+                '【@terminal 最近终端输出】\n（读取终端输出失败）',
+              );
+            }
+          } else {
+            contextSections.push(
+              '【@terminal 最近终端输出】\n（终端输出上下文接口暂不可用，请确认在本地模式运行或重启应用）',
+            );
+          }
+        } else if (key === 'db') {
+          if (typeof window.electron?.database?.schema === 'function') {
+            try {
+              const [cfgRes, schema] = await Promise.all([
+                typeof window.electron.database.list === 'function'
+                  ? window.electron.database.list().catch(() => null)
+                  : Promise.resolve(null),
+                window.electron.database.schema(),
+              ]);
+              const activeConn = cfgRes?.connections.find(
+                (c) => c.id === cfgRes.activeId,
+              );
+              const header = activeConn
+                ? `当前连接：${activeConn.name}（${activeConn.driver}）`
+                : '当前活动数据库';
+              if (!schema.tables.length) {
+                contextSections.push(
+                  `【@db 当前数据库结构】\n${header}\n（当前没有检测到任何数据表）`,
+                );
+              } else {
+                const tableLines = schema.tables.map((t) => {
+                  const cols = t.columns
+                    .map((c) => {
+                      const tags = [
+                        c.primaryKey ? 'PK' : '',
+                        c.foreignKey
+                          ? `FK->${c.foreignKey.table}.${c.foreignKey.column}`
+                          : '',
+                        c.nullable ? 'NULL' : 'NOT NULL',
+                      ]
+                        .filter(Boolean)
+                        .join(', ');
+                      return `  - ${c.name}: ${c.type}${tags ? ` (${tags})` : ''}`;
+                    })
+                    .join('\n');
+                  const countInfo =
+                    t.rowCount != null ? `（约 ${t.rowCount} 行）` : '';
+                  return `表 ${t.name}${countInfo}:\n${cols}`;
+                });
+                contextSections.push(
+                  `【@db 当前数据库结构】\n${header}\n${tableLines.join('\n\n')}`,
+                );
+              }
+            } catch (err: unknown) {
+              const msg = err instanceof Error ? err.message : String(err);
+              contextSections.push(`【@db 当前数据库结构】\n（${msg}）`);
+            }
+          } else {
+            contextSections.push(
+              '【@db 当前数据库结构】\n（数据库结构接口暂不可用）',
+            );
+          }
+        }
+      }
+
+      if (mentionPaths.length) {
+        const blocks: string[] = [];
+        for (const path of mentionPaths) {
+          try {
+            const content = await backend.workspace.readFile(path);
+            blocks.push(`--- ${path} ---\n${content.slice(0, 20000)}`);
+          } catch {
+            blocks.push(`--- ${path} ---\n（无法读取该文件）`);
+          }
+        }
+        contextSections.push(`【引用文件】\n${blocks.join('\n\n')}`);
+      }
+
+      if (contextSections.length) {
+        agentQuery = `${displayQuery}\n\n${contextSections.join('\n\n')}`;
+      }
     }
 
     // 本轮之前的历史消息（本地模式需要显式带上；云端由后端按 session 读取）

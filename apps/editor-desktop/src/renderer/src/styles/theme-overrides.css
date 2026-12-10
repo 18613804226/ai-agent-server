@@ -127,7 +127,6 @@
 :root[data-theme='light'] .model-menu,
 :root[data-theme='light'] .quickopen,
 :root[data-theme='light'] .browser-toolbar button,
-:root[data-theme='light'] .switch-slider,
 :root[data-theme='light'] .resume-banner button,
 :root[data-theme='light'] .approval-actions button,
 :root[data-theme='light'] .provider-list li {
@@ -136,6 +135,8 @@
 
 :root[data-theme='light'] .welcome blockquote,
 :root[data-theme='light'] .welcome pre,
+:root[data-theme='light'] .md-preview-inner blockquote,
+:root[data-theme='light'] .md-preview-inner pre,
 :root[data-theme='light'] .tool-result pre,
 :root[data-theme='light'] .mention-chip {
   background: var(--bg-code);
@@ -175,6 +176,12 @@
 :root[data-theme='light'] .welcome h3,
 :root[data-theme='light'] .welcome pre code,
 :root[data-theme='light'] .welcome th,
+:root[data-theme='light'] .md-preview-inner,
+:root[data-theme='light'] .md-preview-inner h1,
+:root[data-theme='light'] .md-preview-inner h2,
+:root[data-theme='light'] .md-preview-inner h3,
+:root[data-theme='light'] .md-preview-inner pre code,
+:root[data-theme='light'] .md-preview-inner th,
 :root[data-theme='light'] .quickopen-list button,
 :root[data-theme='light'] .quickopen-list button.active,
 :root[data-theme='light'] .quickopen-list button:hover,
@@ -194,11 +201,13 @@
 }
 
 /* 语义色在浅底上太淡，换成高对比版本 */
-:root[data-theme='light'] .welcome code {
+:root[data-theme='light'] .welcome code,
+:root[data-theme='light'] .md-preview-inner code {
   color: #9a5b13;
   background: var(--code-inline-bg);
 }
-:root[data-theme='light'] .welcome blockquote {
+:root[data-theme='light'] .welcome blockquote,
+:root[data-theme='light'] .md-preview-inner blockquote {
   color: var(--text-dim);
 }
 :root[data-theme='light'] .mention-chip button {
@@ -209,6 +218,7 @@
 }
 :root[data-theme='light'] .diff-row.del,
 :root[data-theme='light'] .diff-line.del,
+:root[data-theme='light'] .inline-edit-diff-line.del,
 :root[data-theme='light'] .modal-error,
 :root[data-theme='light'] .db-error,
 :root[data-theme='light'] .db-error-bar,
@@ -228,8 +238,26 @@
   background: #f5f9ff;
 }
 :root[data-theme='light'] .diff-row.add,
-:root[data-theme='light'] .diff-line.add {
+:root[data-theme='light'] .diff-line.add,
+:root[data-theme='light'] .inline-edit-diff-line.add,
+:root[data-theme='light'] .lsp-status-pill.running,
+:root[data-theme='light'] .lsp-status-btn.state-running {
   color: #1a7f45;
+}
+:root[data-theme='light'] .lsp-status-pill.ready {
+  color: var(--accent-strong);
+}
+:root[data-theme='light'] .lsp-status-pill.starting {
+  color: #b45309;
+}
+:root[data-theme='light'] .lsp-status-btn.state-error {
+  color: #b4232f;
+}
+:root[data-theme='light'] .mention-chip.is-context,
+:root[data-theme='light'] .mention-chip.is-context button,
+:root[data-theme='light'] .mention-picker-badge,
+:root[data-theme='light'] .inline-edit-badge {
+  color: var(--accent-strong);
 }
 
 /* 主题切换的同一帧禁用所有过渡：仓库里有 20+ 处 0.15s transition，
@@ -322,7 +350,12 @@
 :root[data-theme='light'] .git-diff-primary,
 :root[data-theme='light'] .git-sync-btn.publish,
 :root[data-theme='light'] .git-branch-create button,
-:root[data-theme='light'] .tree-empty-btn {
+:root[data-theme='light'] .tree-empty-btn,
+:root[data-theme='light'] .inline-edit-btn.primary,
+:root[data-theme='light'] .md-mode-btn.active,
+:root[data-theme='light'] .image-viewer-btn.active,
+:root[data-theme='light'] .disk-conflict-btn.primary,
+:root[data-theme='light'] .session-history-foot-btn.danger {
   color: #fff;
 }
 

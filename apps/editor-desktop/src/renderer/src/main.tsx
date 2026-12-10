@@ -2,6 +2,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { ModeProvider } from './mode/ModeContext';
+import { EditorSettingsProvider } from './settings/EditorSettingsContext';
 import { ThemeProvider } from './theme/ThemeContext';
 import { setupMonacoWorkers } from './monaco';
 import { setupHoverScrollbars } from './scrollbarHover';
@@ -20,7 +21,9 @@ createRoot(container).render(
   <React.StrictMode>
     <ModeProvider>
       <ThemeProvider>
-        <App />
+        <EditorSettingsProvider>
+          <App />
+        </EditorSettingsProvider>
       </ThemeProvider>
     </ModeProvider>
   </React.StrictMode>,

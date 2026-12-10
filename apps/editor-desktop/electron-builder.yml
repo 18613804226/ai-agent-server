@@ -1,0 +1,44 @@
+appId: com.dietai.editor-desktop
+productName: DieTai Editor Desktop
+copyright: Copyright © 2026 DieTai
+
+directories:
+  buildResources: resources
+  output: release
+
+asar: true
+asarUnpack:
+  - '**/node_modules/node-pty/**'
+npmRebuild: false
+
+files:
+  - out/**
+  - resources/icon.ico
+  - resources/icon.png
+  - package.json
+  - '!node_modules/@repo/**'
+
+extraResources:
+  - from: resources/icon.ico
+    to: icon.ico
+  - from: resources/icon.png
+    to: icon.png
+
+win:
+  icon: resources/icon.ico
+  artifactName: '${productName}-${version}-${arch}.${ext}'
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: DieTai Editor Desktop

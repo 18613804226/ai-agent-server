@@ -204,6 +204,57 @@
   color: var(--tc-ffffff);
 }
 
+.quickopen-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.quickopen-item-main {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.quickopen-cat {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+
+.quickopen-name {
+  flex: none;
+  font-weight: 500;
+  max-width: 65%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quickopen-dir {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+
+.quickopen-kbd {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-xs);
+  background: var(--surface);
+  color: var(--text-dim);
+  font-family: var(--font-ui);
+  font-size: 11px;
+}
+
 /* ---------- providers / settings ---------- */
 .modal.wide {
   width: 720px;
@@ -736,7 +787,7 @@ button:disabled {
 
 .approval-state.is-auto {
   color: var(--text-dim);
-  background: var(--bg-elevated);
+  background: var(--bg-hover);
 }
 
 .approval-row-control .switch,
@@ -761,9 +812,14 @@ button:disabled {
   position: absolute;
   inset: 0;
   border-radius: 999px;
-  background: var(--tb-3a3f4b);
+  background: var(--border-strong);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06);
   cursor: pointer;
   transition: background 0.15s;
+}
+
+.switch:hover input:not(:checked) + .switch-slider {
+  background: color-mix(in srgb, var(--border-strong) 82%, var(--text-dim));
 }
 
 .switch-slider::before {
@@ -775,6 +831,7 @@ button:disabled {
   height: 16px;
   border-radius: 50%;
   background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
   transition: transform 0.15s;
 }
 
@@ -1914,4 +1971,165 @@ button:disabled {
 
 .skin-preview-half.right .skin-preview {
   margin-left: -100%;
+}
+
+.confirm-file-list {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg-code);
+  max-height: 150px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.confirm-file-list li {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.confirm-file-list li.confirm-file-more {
+  font-family: var(--font-ui);
+  color: var(--text-dim);
+}
+
+/* ---------- 语言服务 (LSP) ---------- */
+.lsp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lsp-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+
+.lsp-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.lsp-card-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.lsp-card-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.lsp-status-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--bg-hover);
+  color: var(--text-dim);
+}
+
+.lsp-status-pill.running {
+  background: rgba(34, 197, 94, 0.16);
+  color: #4ade80;
+}
+
+.lsp-status-pill.ready {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.lsp-status-pill.starting {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+}
+
+.lsp-status-pill.error {
+  background: var(--banner-bg);
+  color: var(--banner-text);
+}
+
+.lsp-card-sub {
+  margin-top: -2px;
+}
+
+.lsp-card-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.lsp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lsp-field-label {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.lsp-field input {
+  height: var(--control-h);
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg-input);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  outline: none;
+}
+
+.lsp-field input:focus {
+  border-color: var(--accent);
+}
+
+.lsp-install-hint {
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+  background: var(--bg-code);
+  color: var(--text-dim);
+  font-size: 11.5px;
+}
+
+.lsp-install-hint code {
+  font-family: var(--font-mono);
+  color: var(--text);
+}
+
+.lsp-error {
+  margin: 0;
+}
+
+.lsp-status-btn.state-running {
+  color: #4ade80;
+}
+
+.lsp-status-btn.state-error {
+  color: #f87171;
 }

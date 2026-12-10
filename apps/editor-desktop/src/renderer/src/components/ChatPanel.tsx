@@ -3,12 +3,16 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type RefObject,
 } from 'react';
 import { ChatMessage, formatElapsed, type ChatMsg } from './ChatMessage';
+import { ChatPromptRail } from './ChatPromptRail';
 import { InlineApprovalCard, InlineAskUserCard } from './chat/InlineCards';
 import { Composer } from './Composer';
+import { SessionHistoryPopover } from './SessionHistoryPopover';
 import { TodoPanel } from './TodoPanel';
+import type { ProjectRuleSummary } from '../../../shared/inline-edit';
 import {
   aggregateChanges,
   changeLabel,
@@ -41,6 +45,8 @@ export function ChatPanel({
   onCreateSession,
   onSelectSession,
   onDeleteSession,
+  onRenameSession,
+  onClearOtherSessions,
   messages,
   streaming,
   elapsedMs,
@@ -54,6 +60,7 @@ export function ChatPanel({
   images,
   setImages,
   mentionFiles,
+  projectRules = [],
   config,
   currentModel,
   modelGroups,
@@ -94,6 +101,8 @@ export function ChatPanel({
   onCreateSession: () => void;
   onSelectSession: (id: string) => void;
   onDeleteSession: (id: string) => void;
+  onRenameSession: (id: string, title: string) => void;
+  onClearOtherSessions: () => void;
   messages: ChatMsg[];
   streaming: boolean;
   elapsedMs: number;
@@ -107,6 +116,7 @@ export function ChatPanel({
   images: string[];
   setImages: (v: string[] | ((prev: string[]) => string[])) => void;
   mentionFiles: string[];
+  projectRules?: ProjectRuleSummary[];
   config: AppConfig | null;
   currentModel: string;
   modelGroups: { provider: string; models: { id: string; label: string }[] }[];
@@ -129,6 +139,22 @@ export function ChatPanel({
   onRespondClarification?: (answer: string) => void;
 }) {
   const stickToBottomRef = useRef(true);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const historyWrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!historyOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (
+        historyWrapRef.current &&
+        !historyWrapRef.current.contains(e.target as Node)
+      ) {
+        setHistoryOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => window.removeEventListener('pointerdown', onPointerDown);
+  }, [historyOpen]);
 
   /** 用户手动滚动后，离开底部就中断自动贴底 */
   const onScroll = () => {
@@ -200,8 +226,45 @@ export function ChatPanel({
             +
           </button>
         </div>
+        <div className="chat-header-actions" ref={historyWrapRef}>
+          <button
+            type="button"
+            className={`icon-btn${historyOpen ? ' active' : ''}`}
+            title={`历史会话 (${sessions.length})`}
+            aria-label="历史会话"
+            aria-expanded={historyOpen}
+            onClick={() => setHistoryOpen((v) => !v)}
+          >
+            <svg
+              viewBox="0 0 16 16"
+              width="15"
+              height="15"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="8" cy="8" r="5.5" />
+              <path d="M8 5v3.2l2.1 1.4" />
+            </svg>
+          </button>
+          {historyOpen ? (
+            <SessionHistoryPopover
+              sessions={sessions}
+              activeId={activeId}
+              onSelect={onSelectSession}
+              onRename={onRenameSession}
+              onDelete={onDeleteSession}
+              onClearOthers={onClearOtherSessions}
+              onClose={() => setHistoryOpen(false)}
+            />
+          ) : null}
+        </div>
       </div>
-      <div className="chat-body" ref={chatRef} onScroll={onScroll}>
+      <div className="chat-body-wrap">
+        <div className="chat-body" ref={chatRef} onScroll={onScroll}>
         {todos.length ? <TodoPanel todos={todos} /> : null}
         {messages.length === 0 && (
           <div className="muted chat-hint">
@@ -320,6 +383,8 @@ export function ChatPanel({
             </ul>
           </div>
         )}
+        </div>
+        <ChatPromptRail containerRef={chatRef} messages={messages} />
       </div>
       <div className="composer-wrap">
         {runState === 'paused' && checkpoint ? (
@@ -345,6 +410,7 @@ export function ChatPanel({
           onStop={onStop}
           onPause={onPause}
           mentionFiles={mentionFiles}
+          projectRules={projectRules}
           config={config}
           mode={mode}
           currentModel={currentModel}

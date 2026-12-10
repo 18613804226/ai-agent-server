@@ -8,9 +8,15 @@ import {
   type ModelConfig,
 } from '../shared/providers.js';
 import type { McpServerConfig } from '../shared/mcp.js';
+import {
+  DEFAULT_LSP_SERVERS,
+  isLspLanguage,
+  type LspServerConfig,
+} from '../shared/lsp.js';
 
 export type { ModelConfig };
 export type { McpServerConfig };
+export type { LspServerConfig };
 
 export interface ProviderConfig {
   id: string;
@@ -43,6 +49,8 @@ export interface AppConfig {
   databaseApproval: ApprovalMode;
   /** MCP Server 列表：启用后其工具会注入 agent（本地模式） */
   mcpServers: McpServerConfig[];
+  /** 非 TS 语言服务器（LSP）配置 */
+  lspServers?: LspServerConfig[];
   local: {
     /** 上次打开的多个工作区文件夹（下次启动恢复） */
     workspaceRoots?: string[];
@@ -78,6 +86,7 @@ const DEFAULTS: AppConfig = {
   fileApproval: 'ask',
   databaseApproval: 'ask',
   mcpServers: [],
+  lspServers: structuredClone(DEFAULT_LSP_SERVERS),
   local: { workspaceRoots: [] },
   remote: { model: '' },
 };
@@ -138,6 +147,7 @@ export function getConfig(): AppConfig {
               url: typeof s.url === 'string' ? s.url : '',
             }))
         : [],
+      lspServers: mergeLspServers(raw.lspServers),
       local: {
         workspaceRoots: Array.isArray(raw.local?.workspaceRoots)
           ? raw.local.workspaceRoots
@@ -154,8 +164,33 @@ export function getConfig(): AppConfig {
 }
 
 export function setConfig(next: AppConfig): AppConfig {
+  const normalized: AppConfig = {
+    ...next,
+    lspServers: mergeLspServers(next.lspServers),
+  };
   mkdirSync(dirname(configPath()), { recursive: true });
-  writeFileSync(configPath(), JSON.stringify(next, null, 2), 'utf8');
-  cache = next;
-  return next;
+  writeFileSync(configPath(), JSON.stringify(normalized, null, 2), 'utf8');
+  cache = normalized;
+  return normalized;
+}
+
+function mergeLspServers(raw: unknown): LspServerConfig[] {
+  const byId = new Map<string, LspServerConfig>();
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Record<string, unknown>;
+      const lang = String(obj.languageId ?? '');
+      if (!isLspLanguage(lang)) continue;
+      byId.set(lang, {
+        languageId: lang,
+        enabled: obj.enabled !== false,
+        command: typeof obj.command === 'string' ? obj.command : '',
+        args: Array.isArray(obj.args) ? obj.args.map(String) : [],
+      });
+    }
+  }
+  return DEFAULT_LSP_SERVERS.map(
+    (def) => byId.get(def.languageId) ?? structuredClone(def),
+  );
 }

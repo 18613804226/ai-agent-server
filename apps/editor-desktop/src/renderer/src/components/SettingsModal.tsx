@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {
   AppConfig,
   ProviderConfig,
@@ -7,29 +7,282 @@ import type {
 import { ProviderModal } from './ProviderModal';
 import { DatabaseSettings } from './DatabaseSettings';
 import { AppearanceSettings } from './AppearanceSettings';
+import { EditorSettingsPanel } from './EditorSettingsPanel';
+import { LspSettings } from './LspSettings';
 import { McpSettings } from './McpSettings';
 import { DEFAULT_MODEL_ID } from '../../../shared/providers';
 import './SettingsModal.css';
 
+export type SettingsTab =
+  | 'appearance'
+  | 'editor'
+  | 'providers'
+  | 'approval'
+  | 'mcp'
+  | 'lsp'
+  | 'database';
+
+const SETTINGS_TAB_KEY = 'editor_settings_tab';
+const VALID_TABS: ReadonlySet<SettingsTab> = new Set([
+  'appearance',
+  'editor',
+  'providers',
+  'approval',
+  'mcp',
+  'lsp',
+  'database',
+]);
+
+function readInitialTab(): SettingsTab {
+  try {
+    const saved = localStorage.getItem(SETTINGS_TAB_KEY) as SettingsTab | null;
+    if (saved && VALID_TABS.has(saved)) return saved;
+  } catch {
+    /* 忽略 localStorage 不可用 */
+  }
+  return 'appearance';
+}
+
+function AppearanceIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="15"
+      height="15"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.45"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="8" cy="8" r="5.5" />
+      <path d="M8 2.5a5.5 5.5 0 0 0 0 11V2.5Z" fill="currentColor" />
+    </svg>
+  );
+}
+
+function EditorPrefsIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="15"
+      height="15"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.45"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5" />
+      <path d="M9 3.5 7 12.5" />
+    </svg>
+  );
+}
+
+function ProvidersIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="15"
+      height="15"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.45"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="4" y="4" width="8" height="8" rx="1.5" />
+      <path d="M6.5 2v2M9.5 2v2M6.5 12v2M9.5 12v2M2 6.5h2M2 9.5h2M12 6.5h2M12 9.5h2" />
+    </svg>
+  );
+}
+
+function ApprovalIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="15"
+      height="15"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.45"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M8 1.8 13 3.8v3.7c0 3.1-2.1 5.6-5 6.7-2.9-1.1-5-3.6-5-6.7V3.8L8 1.8Z" />
+      <path d="m5.8 8.1 1.5 1.5 3-3" />
+    </svg>
+  );
+}
+
+function McpIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="15"
+      height="15"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.45"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M6 3.5v2.5M10 3.5v2.5M4.5 6h7v2.2a3.5 3.5 0 0 1-7 0V6Z" />
+      <path d="M8 11.7V14" />
+    </svg>
+  );
+}
+
+function LspIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="15"
+      height="15"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.45"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="8" cy="8" r="2.2" />
+      <path d="M8 2.2v1.6M8 12.2v1.6M2.2 8h1.6M12.2 8h1.6M3.9 3.9l1.1 1.1M11 11l1.1 1.1M12.1 3.9 11 5M5 11l-1.1 1.1" />
+    </svg>
+  );
+}
+
+function DatabaseIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="15"
+      height="15"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.45"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <ellipse cx="8" cy="3.8" rx="4.8" ry="1.8" />
+      <path d="M3.2 3.8v8.4c0 1 2.15 1.8 4.8 1.8s4.8-.8 4.8-1.8V3.8" />
+      <path d="M3.2 8c0 1 2.15 1.8 4.8 1.8s4.8-.8 4.8-1.8" />
+    </svg>
+  );
+}
+
 export function SettingsModal({
   config,
   status,
+  initialTab,
   onClose,
   onSave,
 }: {
   config: AppConfig;
   status: ProviderStatus[];
+  initialTab?: SettingsTab;
   onClose: () => void;
   onSave: (next: AppConfig) => Promise<void>;
 }) {
   const [draft, setDraft] = useState<AppConfig>(structuredClone(config));
+  const [activeTab, setActiveTab] = useState<SettingsTab>(
+    () => initialTab ?? readInitialTab(),
+  );
   const [editing, setEditing] = useState<ProviderConfig | 'new' | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const contentRef = useRef<HTMLDivElement>(null);
 
-  // 是否有未保存的更改（不含 DatabaseSettings，它自行管理状态）
-  const initialSnapshot = useMemo(() => JSON.stringify(config), [config]);
-  const dirty = JSON.stringify(draft) !== initialSnapshot;
+  useEffect(() => {
+    if (initialTab) setActiveTab(initialTab);
+  }, [initialTab]);
+
+  const selectTab = (tab: SettingsTab) => {
+    setActiveTab(tab);
+    try {
+      localStorage.setItem(SETTINGS_TAB_KEY, tab);
+    } catch {
+      /* 忽略 */
+    }
+  };
+
+  useEffect(() => {
+    contentRef.current?.scrollTo({ top: 0 });
+  }, [activeTab]);
+
+  // 分区脏状态（外观、数据库为即时生效，不走此处草稿保存）
+  const providersDirty = useMemo(
+    () => JSON.stringify(draft.providers) !== JSON.stringify(config.providers),
+    [draft.providers, config.providers],
+  );
+  const approvalDirty =
+    (draft.commandApproval ?? 'ask') !== (config.commandApproval ?? 'ask') ||
+    (draft.fileApproval ?? 'ask') !== (config.fileApproval ?? 'ask') ||
+    (draft.databaseApproval ?? 'ask') !== (config.databaseApproval ?? 'ask');
+  const mcpDirty = useMemo(
+    () =>
+      JSON.stringify(draft.mcpServers ?? []) !==
+      JSON.stringify(config.mcpServers ?? []),
+    [draft.mcpServers, config.mcpServers],
+  );
+  const lspDirty = useMemo(
+    () =>
+      JSON.stringify(draft.lspServers ?? []) !==
+      JSON.stringify(config.lspServers ?? []),
+    [draft.lspServers, config.lspServers],
+  );
+  const dirty = providersDirty || approvalDirty || mcpDirty || lspDirty;
+
+  const dirtyLabels = [
+    providersDirty ? '模型提供商' : '',
+    approvalDirty ? '工具审批' : '',
+    mcpDirty ? 'MCP 服务器' : '',
+    lspDirty ? '语言服务' : '',
+  ].filter(Boolean);
+
+  const navItems: Array<{
+    id: SettingsTab;
+    label: string;
+    icon: ReactNode;
+    dirty?: boolean;
+    count?: number;
+  }> = [
+    { id: 'appearance', label: '外观', icon: <AppearanceIcon /> },
+    { id: 'editor', label: '编辑器', icon: <EditorPrefsIcon /> },
+    {
+      id: 'providers',
+      label: '模型提供商',
+      icon: <ProvidersIcon />,
+      dirty: providersDirty,
+      count: draft.providers.length,
+    },
+    {
+      id: 'approval',
+      label: '工具审批',
+      icon: <ApprovalIcon />,
+      dirty: approvalDirty,
+    },
+    {
+      id: 'mcp',
+      label: 'MCP 服务器',
+      icon: <McpIcon />,
+      dirty: mcpDirty,
+      count: (draft.mcpServers ?? []).length,
+    },
+    {
+      id: 'lsp',
+      label: '语言服务',
+      icon: <LspIcon />,
+      dirty: lspDirty,
+    },
+    { id: 'database', label: '数据库', icon: <DatabaseIcon /> },
+  ];
 
   const saveProvider = async (provider: ProviderConfig) => {
     setDraft((d) => {
@@ -93,6 +346,11 @@ export function SettingsModal({
     return () => window.removeEventListener('keydown', listener);
   }, []);
 
+  const isInstantTab =
+    activeTab === 'appearance' ||
+    activeTab === 'editor' ||
+    activeTab === 'database';
+
   return (
     <div
       className="modal-backdrop"
@@ -127,129 +385,215 @@ export function SettingsModal({
             </svg>
           </button>
         </div>
-        <div className="modal-body">
-          <AppearanceSettings />
-          <section className="settings-section">
-            <div className="section-head">
-              <h4>提供商</h4>
-              <button
-                className="ghost small"
-                onClick={() => setEditing('new')}
-              >
-                + 添加提供商
-              </button>
-            </div>
 
-            {draft.providers.length === 0 ? (
-              <div className="muted small">
-                还没有提供商，点击右上角「添加提供商」开始配置
-              </div>
-            ) : (
-              <ul className="provider-list">
-                {draft.providers.map((p) => {
-                  const hasKey = status.find((s) => s.id === p.id)?.hasKey;
-                  const meta = [
-                    p.baseUrl,
-                    p.apiKeyEnv,
-                    `${p.models.length} 个模型`,
-                  ]
-                    .filter((s) => typeof s === 'string' && s.trim())
-                    .join(' · ');
-                  return (
-                    <li key={p.id}>
-                      <div className="provider-info">
-                        <div className="provider-name">
-                          {p.name}{' '}
-                          <span className="muted small">{p.id}</span>{' '}
-                          <span
-                            className={`approval-state ${hasKey ? 'is-ask' : 'is-auto'}`}
-                          >
-                            {hasKey ? 'Key 已配置' : 'Key 未配置'}
-                          </span>
-                        </div>
-                        <div className="muted small" title={meta}>
-                          {meta}
-                        </div>
-                      </div>
-                      <div className="provider-actions">
-                        <button
-                          className="ghost small"
-                          onClick={() => setEditing(p)}
-                        >
-                          编辑
-                        </button>
-                        <button
-                          className="ghost small"
-                          onClick={() => removeProvider(p)}
-                        >
-                          删除
-                        </button>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-
-            <p className="hint">
-              API Key 可以直接填写（保存在本地配置），也可以只填环境变量名，从
-              <code> apps/editor-desktop/.env </code>
-              读取（修改后要重启）。没有 Key 的提供商不会出现在模型选择里。默认只内置免费模型
-              <code> {DEFAULT_MODEL_ID} </code>，需要其他模型请自行添加。
-            </p>
-          </section>
-
-          <section className="settings-section">
-            <div className="section-head">
-              <h4>工具审批</h4>
-            </div>
-            <p className="hint">
-              <strong>开 = 每次询问</strong>，<strong>关 = 自动放行</strong>。只读操作始终不询问。
-            </p>
-            <ApprovalToggle
-              title="命令执行"
-              description="run_terminal / http_request / MCP 工具"
-              value={draft.commandApproval}
-              onChange={(v) => setDraft((d) => ({ ...d, commandApproval: v }))}
-            />
-            <ApprovalToggle
-              title="文件写操作"
-              description="开启后先生成 diff，可逐块接受或拒绝"
-              value={draft.fileApproval}
-              onChange={(v) => setDraft((d) => ({ ...d, fileApproval: v }))}
-            />
-            <ApprovalToggle
-              title="数据库写操作"
-              description="execute_sql 写入前确认"
-              value={draft.databaseApproval}
-              onChange={(v) => setDraft((d) => ({ ...d, databaseApproval: v }))}
-            />
-          </section>
-
-          <McpSettings
-            servers={draft.mcpServers ?? []}
-            onChange={(mcpServers) => setDraft((d) => ({ ...d, mcpServers }))}
-          />
-
-          <DatabaseSettings />
-
-          {error ? <div className="modal-error">⚠️ {error}</div> : null}
-        </div>
-        <div className="modal-actions">
-          <span className="muted small" style={{ marginRight: 'auto' }}>
-            {dirty ? '有未保存的更改' : ''}
-          </span>
-          <button className="ghost" onClick={requestClose} disabled={saving}>
-            取消
-          </button>
-          <button
-            className="settings-save"
-            onClick={() => void save()}
-            disabled={saving || !dirty}
-            title={dirty ? '保存 (Ctrl+S)' : '没有需要保存的更改'}
+        <div className="settings-layout">
+          <nav
+            className="settings-nav"
+            role="tablist"
+            aria-orientation="vertical"
+            aria-label="设置分类"
           >
-            {saving ? '保存中…' : '保存'}
-          </button>
+            {navItems.map((item) => {
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  className={`settings-nav-item${active ? ' active' : ''}`}
+                  onClick={() => selectTab(item.id)}
+                >
+                  <span className="settings-nav-icon">{item.icon}</span>
+                  <span className="settings-nav-label">{item.label}</span>
+                  {item.dirty ? (
+                    <span
+                      className="settings-nav-dot"
+                      title="有未保存的更改"
+                    />
+                  ) : null}
+                  {typeof item.count === 'number' && item.count > 0 ? (
+                    <span className="settings-nav-count">{item.count}</span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div ref={contentRef} className="settings-content" role="tabpanel">
+            {activeTab === 'appearance' ? <AppearanceSettings /> : null}
+            {activeTab === 'editor' ? <EditorSettingsPanel /> : null}
+
+            {activeTab === 'providers' ? (
+              <section className="settings-section">
+                <div className="section-head">
+                  <h4>模型提供商</h4>
+                  <button
+                    className="ghost small"
+                    onClick={() => setEditing('new')}
+                  >
+                    + 添加提供商
+                  </button>
+                </div>
+
+                {draft.providers.length === 0 ? (
+                  <div className="muted small">
+                    还没有提供商，点击右上角「添加提供商」开始配置
+                  </div>
+                ) : (
+                  <ul className="provider-list">
+                    {draft.providers.map((p) => {
+                      const hasKey = status.find((s) => s.id === p.id)?.hasKey;
+                      const meta = [
+                        p.baseUrl,
+                        p.apiKeyEnv,
+                        `${p.models.length} 个模型`,
+                      ]
+                        .filter((s) => typeof s === 'string' && s.trim())
+                        .join(' · ');
+                      return (
+                        <li key={p.id}>
+                          <div className="provider-info">
+                            <div className="provider-name">
+                              {p.name}{' '}
+                              <span className="muted small">{p.id}</span>{' '}
+                              <span
+                                className={`approval-state ${hasKey ? 'is-ask' : 'is-auto'}`}
+                              >
+                                {hasKey ? 'Key 已配置' : 'Key 未配置'}
+                              </span>
+                            </div>
+                            <div className="muted small" title={meta}>
+                              {meta}
+                            </div>
+                          </div>
+                          <div className="provider-actions">
+                            <button
+                              className="ghost small"
+                              onClick={() => setEditing(p)}
+                            >
+                              编辑
+                            </button>
+                            <button
+                              className="ghost small"
+                              onClick={() => removeProvider(p)}
+                            >
+                              删除
+                            </button>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+
+                <p className="hint">
+                  API Key 可以直接填写（保存在本地配置），也可以只填环境变量名，从
+                  <code> apps/editor-desktop/.env </code>
+                  读取（修改后要重启）。没有 Key 的提供商不会出现在模型选择里。默认只内置免费模型
+                  <code> {DEFAULT_MODEL_ID} </code>，需要其他模型请自行添加。
+                </p>
+              </section>
+            ) : null}
+
+            {activeTab === 'approval' ? (
+              <section className="settings-section">
+                <div className="section-head">
+                  <h4>工具审批</h4>
+                </div>
+                <p className="hint">
+                  <strong>开 = 每次询问</strong>，<strong>关 = 自动放行</strong>。只读操作始终不询问。
+                </p>
+                <ApprovalToggle
+                  title="命令执行"
+                  description="run_terminal / http_request / MCP 工具"
+                  value={draft.commandApproval}
+                  onChange={(v) =>
+                    setDraft((d) => ({ ...d, commandApproval: v }))
+                  }
+                />
+                <ApprovalToggle
+                  title="文件写操作"
+                  description="开启后先生成 diff，可逐块接受或拒绝"
+                  value={draft.fileApproval}
+                  onChange={(v) => setDraft((d) => ({ ...d, fileApproval: v }))}
+                />
+                <ApprovalToggle
+                  title="数据库写操作"
+                  description="execute_sql 写入前确认"
+                  value={draft.databaseApproval}
+                  onChange={(v) =>
+                    setDraft((d) => ({ ...d, databaseApproval: v }))
+                  }
+                />
+              </section>
+            ) : null}
+
+            {activeTab === 'mcp' ? (
+              <McpSettings
+                servers={draft.mcpServers ?? []}
+                onChange={(mcpServers) => setDraft((d) => ({ ...d, mcpServers }))}
+              />
+            ) : null}
+
+            {activeTab === 'lsp' ? (
+              <LspSettings
+                servers={draft.lspServers ?? []}
+                onChange={(lspServers) => setDraft((d) => ({ ...d, lspServers }))}
+              />
+            ) : null}
+
+            {activeTab === 'database' ? <DatabaseSettings /> : null}
+
+            {error ? <div className="modal-error">⚠️ {error}</div> : null}
+          </div>
+        </div>
+
+        <div className="modal-actions">
+          <span
+            className={`settings-footer-status${dirty ? ' is-dirty' : ''}`}
+          >
+            {dirty ? (
+              <>
+                <span className="settings-nav-dot" aria-hidden="true" />
+                <span>有未保存的更改（{dirtyLabels.join('、')}）</span>
+              </>
+            ) : isInstantTab ? (
+              '此页修改自动生效'
+            ) : (
+              ''
+            )}
+          </span>
+          {dirty ? (
+            <>
+              <button
+                type="button"
+                className="ghost"
+                onClick={requestClose}
+                disabled={saving}
+              >
+                放弃
+              </button>
+              <button
+                type="button"
+                className="settings-save"
+                onClick={() => void save()}
+                disabled={saving}
+                title="保存 (Ctrl+S)"
+              >
+                {saving ? '保存中…' : '保存'}
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="ghost"
+              onClick={requestClose}
+              disabled={saving}
+            >
+              关闭
+            </button>
+          )}
         </div>
       </div>
 

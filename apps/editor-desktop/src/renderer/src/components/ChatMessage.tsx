@@ -736,7 +736,7 @@ export const ChatMessage = memo(function ChatMessage({
   ]);
 
   return (
-    <div className={`msg msg-${msg.role}`}>
+    <div className={`msg msg-${msg.role}`} data-msg-id={msg.id}>
       {msg.role === 'assistant' && runMetaNotes.length ? (
         <div className="msg-meta msg-meta-top msg-run-meta">
           {runMetaNotes.join(' · ')}

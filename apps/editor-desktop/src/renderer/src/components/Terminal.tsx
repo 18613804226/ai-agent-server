@@ -1,22 +1,20 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Terminal as XTerm, type ITheme } from '@xterm/xterm';
+import { FitAddon } from '@xterm/addon-fit';
+import { WebLinksAddon } from '@xterm/addon-web-links';
+import '@xterm/xterm/css/xterm.css';
+import { useTheme, type Theme } from '../theme/ThemeContext';
 
-interface Line {
-  type: 'cmd' | 'out' | 'sys' | 'err';
-  text: string;
-  promptPrefix?: string;
-  promptPath?: string;
-  promptFullPath?: string;
-  promptSymbol?: string;
-}
-
-interface TerminalTab {
+interface TerminalTabState {
   id: string;
   name: string;
   profile: string;
-  lines: Line[];
   cwd: string;
-  input: string;
-  running: boolean;
+  seq: number;
+  alive: boolean;
+  exited: boolean;
+  exitCode: number | null;
+  backend: 'pty' | 'pipe' | null;
 }
 
 const TERMINAL_PROFILES = [
@@ -25,37 +23,71 @@ const TERMINAL_PROFILES = [
   { id: 'gitbash', name: 'Git Bash', tag: 'sh' },
 ] as const;
 
-/** 剥离 ANSI 转义码并规范回车符，避免终端输出乱码 */
-function stripAnsi(s: string): string {
-  return s
-    .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
-    .replace(/\r\n/g, '\n')
-    .replace(/\r/g, '');
-}
+const XTERM_FONT_FAMILY =
+  "'JetBrains Mono', 'Cascadia Code', 'Fira Code', Consolas, 'Microsoft YaHei UI', monospace";
 
-/** 将过长的工作路径压缩为首尾片段，悬停时仍可通过 title 查看完整路径 */
-function formatDisplayCwd(cwd: string): string {
-  if (!cwd) return '';
-  if (cwd.length <= 46) return cwd;
-  const sep = cwd.includes('\\') ? '\\' : '/';
-  const parts = cwd.split(sep).filter(Boolean);
-  if (parts.length >= 4) {
-    const prefix = cwd.startsWith('/') ? '/' : '';
-    return `${prefix}${parts[0]}${sep}…${sep}${parts.slice(-2).join(sep)}`;
-  }
-  return cwd;
-}
+function buildXtermTheme(base: Theme): ITheme {
+  const cs = getComputedStyle(document.documentElement);
+  const bg =
+    cs.getPropertyValue('--bg-terminal').trim() ||
+    (base === 'light' ? '#f7f8fa' : '#101114');
+  const fg =
+    cs.getPropertyValue('--text').trim() ||
+    (base === 'light' ? '#1f2937' : '#e8eaf0');
+  const accent = cs.getPropertyValue('--accent').trim() || '#75a7ff';
+  const selection =
+    cs.getPropertyValue('--selection-bg').trim() ||
+    (base === 'light' ? 'rgba(47, 111, 219, 0.24)' : 'rgba(117, 167, 255, 0.32)');
 
-/** 按终端类型生成对应的提示符片段 */
-function getPromptParts(profile: string, cwd: string) {
-  const path = formatDisplayCwd(cwd);
-  if (profile === 'cmd') {
-    return { prefix: '', path, fullPath: cwd, symbol: '>' };
+  if (base === 'light') {
+    return {
+      background: bg,
+      foreground: fg,
+      cursor: accent,
+      cursorAccent: bg,
+      selectionBackground: selection,
+      black: '#1f2328',
+      red: '#cf222e',
+      green: '#1a7f37',
+      yellow: '#9a6700',
+      blue: '#0969da',
+      magenta: '#8250df',
+      cyan: '#1b7c83',
+      white: '#6e7781',
+      brightBlack: '#57606a',
+      brightRed: '#a40e26',
+      brightGreen: '#116329',
+      brightYellow: '#7d4e00',
+      brightBlue: '#0550ae',
+      brightMagenta: '#6639ba',
+      brightCyan: '#136067',
+      brightWhite: '#24292f',
+    };
   }
-  if (profile === 'gitbash') {
-    return { prefix: '', path, fullPath: cwd, symbol: '$' };
-  }
-  return { prefix: 'PS', path, fullPath: cwd, symbol: '>' };
+
+  return {
+    background: bg,
+    foreground: fg,
+    cursor: accent,
+    cursorAccent: bg,
+    selectionBackground: selection,
+    black: '#282c34',
+    red: '#f87171',
+    green: '#4ec9b0',
+    yellow: '#e5c07b',
+    blue: '#61afef',
+    magenta: '#c678dd',
+    cyan: '#56b6c2',
+    white: '#d0d7de',
+    brightBlack: '#6e7681',
+    brightRed: '#fca5a5',
+    brightGreen: '#7ee787',
+    brightYellow: '#f2cc60',
+    brightBlue: '#79c0ff',
+    brightMagenta: '#d2a8ff',
+    brightCyan: '#76e3ea',
+    brightWhite: '#ffffff',
+  };
 }
 
 /** 渲染终端类型的紧凑矢量图标 */
@@ -115,39 +147,276 @@ function renderProfileIcon(profile: string) {
   );
 }
 
-/** 把输出行里的 URL 渲染成可点击链接 */
-function renderLine(text: string, onOpenBrowser?: (url: string) => void) {
-  const parts = text.split(/(https?:\/\/[^\s]+)/g);
-  return parts.map((part, i) => {
-    if (/^https?:\/\//.test(part)) {
-      return (
-        <a
-          key={i}
-          href={part}
-          className="terminal-link"
-          onClick={(e) => {
-            e.preventDefault();
-            // Ctrl/Cmd + 点击 → 外部浏览器
-            if (e.ctrlKey || e.metaKey) {
-              window.open(part, '_blank', 'noopener,noreferrer');
-              return;
-            }
-            if (/^https?:\/\/(localhost|127\.0\.0\.1)/.test(part)) {
-              onOpenBrowser?.(part);
-            } else {
-              window.open(part, '_blank', 'noopener,noreferrer');
-            }
-          }}
-        >
-          {part}
-        </a>
-      );
-    }
-    return <span key={i}>{part}</span>;
-  });
+interface XtermPaneProps {
+  tabId: string;
+  profile: string;
+  initialCwd: string;
+  sessionSeq: number;
+  active: boolean;
+  height?: number;
+  theme: Theme;
+  skinKey: string;
+  onOpenBrowser?: (url: string) => void;
+  onReady: (
+    tabId: string,
+    info: { cwd: string; backend: 'pty' | 'pipe'; ok: boolean },
+  ) => void;
+  onExit: (tabId: string, code: number | null) => void;
+  registerActions: (
+    tabId: string,
+    actions: { clear: () => void; focus: () => void } | null,
+  ) => void;
 }
 
-/** 终端：多标签 + 实时输出 + 历史命令（↑/↓）+ 可点击链接 */
+function XtermPane({
+  tabId,
+  profile,
+  initialCwd,
+  sessionSeq,
+  active,
+  height,
+  theme,
+  skinKey,
+  onOpenBrowser,
+  onReady,
+  onExit,
+  registerActions,
+}: XtermPaneProps) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const termRef = useRef<XTerm | null>(null);
+  const fitRef = useRef<FitAddon | null>(null);
+  const activeRef = useRef(active);
+  const themeRef = useRef(theme);
+  const onOpenBrowserRef = useRef(onOpenBrowser);
+  const onReadyRef = useRef(onReady);
+  const onExitRef = useRef(onExit);
+  const registerActionsRef = useRef(registerActions);
+
+  activeRef.current = active;
+  themeRef.current = theme;
+  onOpenBrowserRef.current = onOpenBrowser;
+  onReadyRef.current = onReady;
+  onExitRef.current = onExit;
+  registerActionsRef.current = registerActions;
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+
+    const term = new XTerm({
+      cursorBlink: true,
+      fontFamily: XTERM_FONT_FAMILY,
+      fontSize: 13,
+      lineHeight: 1.35,
+      scrollback: 5000,
+      allowProposedApi: true,
+      theme: buildXtermTheme(themeRef.current),
+    });
+    const fitAddon = new FitAddon();
+    const webLinksAddon = new WebLinksAddon((_event, uri) => {
+      if (/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(uri)) {
+        onOpenBrowserRef.current?.(uri);
+      } else {
+        window.open(uri, '_blank', 'noopener,noreferrer');
+      }
+    });
+    term.loadAddon(fitAddon);
+    term.loadAddon(webLinksAddon);
+    term.open(host);
+
+    term.attachCustomKeyEventHandler((e) => {
+      if (e.type !== 'keydown') return true;
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+
+      // 让全局编辑器快捷键继续冒泡给 App.tsx
+      if (mod && e.key === '`') return false;
+      if (mod && e.key === ',') return false;
+      if (mod && !e.shiftKey && key === 'b') return false;
+      if (mod && !e.shiftKey && key === 'p') return false;
+      if (
+        mod &&
+        e.shiftKey &&
+        (key === 'p' || key === 'f' || key === 'h' || key === 'e' || key === 'g')
+      ) {
+        return false;
+      }
+
+      // 有选区时 Ctrl+C 复制；无选区时发送真实 ^C 中断信号
+      if (mod && !e.shiftKey && key === 'c') {
+        if (term.hasSelection()) {
+          void navigator.clipboard?.writeText(term.getSelection());
+          term.clearSelection();
+          return false;
+        }
+        return true;
+      }
+
+      if (mod && e.shiftKey && key === 'c') {
+        if (term.hasSelection()) {
+          void navigator.clipboard?.writeText(term.getSelection());
+          term.clearSelection();
+        }
+        return false;
+      }
+
+      // Ctrl+V / Ctrl+Shift+V 走剪贴板粘贴
+      if (mod && key === 'v') {
+        void navigator.clipboard?.readText().then((txt) => {
+          if (txt) term.paste(txt);
+        });
+        return false;
+      }
+
+      return true;
+    });
+
+    termRef.current = term;
+    fitRef.current = fitAddon;
+    registerActionsRef.current(tabId, {
+      clear: () => term.clear(),
+      focus: () => term.focus(),
+    });
+
+    const termApi = window.electron?.terminal;
+    const dataSub = term.onData((data) => {
+      termApi?.write?.(tabId, data);
+    });
+
+    const offPtyData =
+      typeof termApi?.onPtyData === 'function'
+        ? termApi.onPtyData((ev) => {
+            if (ev.id === tabId) term.write(ev.data);
+          })
+        : undefined;
+
+    const offPtyExit =
+      typeof termApi?.onPtyExit === 'function'
+        ? termApi.onPtyExit((ev) => {
+            if (ev.id !== tabId) return;
+            term.writeln(
+              `\r\n\x1b[90m[进程已退出，退出码: ${ev.code ?? 'null'}]\x1b[0m`,
+            );
+            onExitRef.current(tabId, ev.code);
+          })
+        : undefined;
+
+    let rafId: number | null = null;
+    const syncFit = () => {
+      if (!hostRef.current || hostRef.current.clientWidth <= 0 || hostRef.current.clientHeight <= 0) {
+        return;
+      }
+      try {
+        fitAddon.fit();
+        termApi?.resize?.(tabId, term.cols, term.rows);
+      } catch {
+        /* 面板隐藏或尺寸暂不可用时忽略 */
+      }
+    };
+
+    const observer = new ResizeObserver(() => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        syncFit();
+      });
+    });
+    observer.observe(host);
+
+    let disposed = false;
+    syncFit();
+
+    if (typeof termApi?.create !== 'function') {
+      term.writeln(
+        '\x1b[33m交互式终端接口尚未就绪，请重启应用以加载主进程更新。\x1b[0m',
+      );
+      onReadyRef.current(tabId, { cwd: initialCwd, backend: 'pipe', ok: false });
+    } else {
+      void termApi
+        .create({
+          id: tabId,
+          profile,
+          cwd: initialCwd || undefined,
+          cols: term.cols || 80,
+          rows: term.rows || 24,
+        })
+        .then((res) => {
+          if (disposed) return;
+          if (!res.ok && res.error) {
+            term.writeln(`\x1b[31m[终端启动失败: ${res.error}]\x1b[0m`);
+          }
+          onReadyRef.current(tabId, {
+            cwd: res.cwd,
+            backend: res.backend,
+            ok: res.ok,
+          });
+          syncFit();
+          if (activeRef.current) term.focus();
+        })
+        .catch((err: unknown) => {
+          if (disposed) return;
+          const msg = err instanceof Error ? err.message : String(err);
+          term.writeln(`\x1b[31m[终端初始化异常: ${msg}]\x1b[0m`);
+          onExitRef.current(tabId, null);
+        });
+    }
+
+    return () => {
+      disposed = true;
+      registerActionsRef.current(tabId, null);
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      observer.disconnect();
+      offPtyData?.();
+      offPtyExit?.();
+      dataSub.dispose();
+      term.dispose();
+      termRef.current = null;
+      fitRef.current = null;
+      if (typeof termApi?.dispose === 'function') {
+        void termApi.dispose(tabId);
+      }
+    };
+    // 仅在 tabId 或重启序号 sessionSeq 变化时重建 PTY 会话与 xterm 实例
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tabId, sessionSeq]);
+
+  // 皮肤或明暗主题切换时即时同步终端调色板
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    term.options.theme = buildXtermTheme(theme);
+  }, [theme, skinKey]);
+
+  // 切换标签页或拖拽调整终端高度后重新 fit 并聚焦
+  useEffect(() => {
+    if (!active) return;
+    const id = requestAnimationFrame(() => {
+      const host = hostRef.current;
+      const term = termRef.current;
+      const fit = fitRef.current;
+      if (!host || !term || !fit) return;
+      if (host.clientWidth > 0 && host.clientHeight > 0) {
+        try {
+          fit.fit();
+          window.electron?.terminal?.resize?.(tabId, term.cols, term.rows);
+        } catch {
+          /* 忽略 */
+        }
+      }
+      term.focus();
+    });
+    return () => cancelAnimationFrame(id);
+  }, [active, height, tabId]);
+
+  return (
+    <div
+      ref={hostRef}
+      className={`xterm-pane${active ? '' : ' hidden'}`}
+    />
+  );
+}
+
+/** 真实交互式终端：多标签 ConPTY / node-pty + xterm.js + 管道自动降级 */
 export function Terminal({
   onClose,
   height,
@@ -157,54 +426,30 @@ export function Terminal({
   height?: number;
   onOpenBrowser?: (url: string) => void;
 }) {
-  const [terminals, setTerminals] = useState<TerminalTab[]>([
+  const { theme, skinId } = useTheme();
+  const [terminals, setTerminals] = useState<TerminalTabState[]>([
     {
       id: 'default',
       name: 'PowerShell',
       profile: 'powershell',
-      lines: [
-        {
-          type: 'sys',
-          text: '本地终端已就绪 · 支持 cd / clear / ↑↓ 历史命令 / Ctrl+L 清屏 / Ctrl+C 停止',
-        },
-      ],
       cwd: '',
-      input: '',
-      running: false,
+      seq: 0,
+      alive: false,
+      exited: false,
+      exitCode: null,
+      backend: null,
     },
   ]);
   const [activeId, setActiveId] = useState('default');
   const [showProfileMenu, setShowProfileMenu] = useState(false);
-  const [history, setHistory] = useState<string[]>([]);
-  const [historyIndex, setHistoryIndex] = useState(-1);
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
   const addWrapRef = useRef<HTMLDivElement>(null);
-  const runningTabIdRef = useRef<string | null>(null);
+  const actionsMapRef = useRef(
+    new Map<string, { clear: () => void; focus: () => void }>(),
+  );
 
   const active = terminals.find((t) => t.id === activeId) ?? terminals[0];
   const activeProfileName =
     TERMINAL_PROFILES.find((p) => p.id === active.profile)?.name ?? '终端';
-  const hasExecutedCmd = active.lines.some((line) => line.type === 'cmd');
-
-  useEffect(() => {
-    if (!active.cwd) {
-      void window.electron.terminal
-        .cwd()
-        .then((c) =>
-          setTerminals((prev) =>
-            prev.map((t) => (t.id === activeId ? { ...t, cwd: c } : t)),
-          ),
-        )
-        .catch(() => {});
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeId]);
-
-  // 切换或新建终端标签时自动聚焦命令输入框
-  useEffect(() => {
-    inputRef.current?.focus();
-  }, [activeId]);
 
   // 点击外部或按 Escape 关闭新建终端下拉菜单
   useEffect(() => {
@@ -218,9 +463,7 @@ export function Terminal({
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setShowProfileMenu(false);
-      }
+      if (e.key === 'Escape') setShowProfileMenu(false);
     };
     document.addEventListener('mousedown', onMouseDown);
     document.addEventListener('keydown', onKeyDown);
@@ -230,79 +473,49 @@ export function Terminal({
     };
   }, [showProfileMenu]);
 
-  // 实时输出（spawn 长进程）
-  useEffect(() => {
-    const off = window.electron.terminal.onOutput((ev) => {
-      const targetId = runningTabIdRef.current ?? activeId;
-      if (ev.type === 'data' && ev.data) {
-        const text = stripAnsi(ev.data);
-        setTerminals((prev) =>
-          prev.map((t) => {
-            if (t.id !== targetId) return t;
-            const lines = [...t.lines];
-            const parts = text.split('\n');
-            const last = lines[lines.length - 1];
-            if (last && last.type === 'out') {
-              lines[lines.length - 1] = { ...last, text: last.text + parts[0] };
-            } else {
-              lines.push({ type: 'out', text: parts[0] });
-            }
-            for (let i = 1; i < parts.length; i++) {
-              lines.push({ type: 'out', text: parts[i] });
-            }
-            return { ...t, lines };
-          }),
-        );
-      } else if (ev.type === 'clear') {
-        runningTabIdRef.current = null;
-        setTerminals((prev) =>
-          prev.map((t) =>
-            t.id === targetId ? { ...t, lines: [], running: false } : t,
-          ),
-        );
-      } else if (ev.type === 'cwd' && ev.cwd) {
-        runningTabIdRef.current = null;
-        setTerminals((prev) =>
-          prev.map((t) =>
-            t.id === targetId ? { ...t, cwd: ev.cwd!, running: false } : t,
-          ),
-        );
-      } else if (ev.type === 'exit') {
-        runningTabIdRef.current = null;
-        setTerminals((prev) =>
-          prev.map((t) => (t.id === targetId ? { ...t, running: false } : t)),
-        );
-      }
-    });
-    return off;
-  }, [activeId]);
+  const registerActions = useCallback(
+    (
+      tabId: string,
+      actions: { clear: () => void; focus: () => void } | null,
+    ) => {
+      if (actions) actionsMapRef.current.set(tabId, actions);
+      else actionsMapRef.current.delete(tabId);
+    },
+    [],
+  );
 
-  // 输出自动贴底；用户向上查看时不打断
-  const stickToBottomRef = useRef(true);
-  const onScroll = () => {
-    const el = bodyRef.current;
-    if (!el) return;
-    stickToBottomRef.current =
-      el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-  };
-  useEffect(() => {
-    if (stickToBottomRef.current) {
-      bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight });
-    }
-  }, [active.lines, activeId]);
+  const handlePaneReady = useCallback(
+    (
+      tabId: string,
+      info: { cwd: string; backend: 'pty' | 'pipe'; ok: boolean },
+    ) => {
+      setTerminals((prev) =>
+        prev.map((t) =>
+          t.id === tabId
+            ? {
+                ...t,
+                cwd: info.cwd || t.cwd,
+                backend: info.backend,
+                alive: info.ok,
+                exited: !info.ok,
+                exitCode: info.ok ? null : -1,
+              }
+            : t,
+        ),
+      );
+    },
+    [],
+  );
 
-  const updateTerminal = (
-    id: string,
-    patch: Partial<TerminalTab> | ((prev: TerminalTab) => Partial<TerminalTab>),
-  ) => {
+  const handlePaneExit = useCallback((tabId: string, code: number | null) => {
     setTerminals((prev) =>
-      prev.map((t) => {
-        if (t.id !== id) return t;
-        const p = typeof patch === 'function' ? patch(t) : patch;
-        return { ...t, ...p };
-      }),
+      prev.map((t) =>
+        t.id === tabId
+          ? { ...t, alive: false, exited: true, exitCode: code }
+          : t,
+      ),
     );
-  };
+  }, []);
 
   const addTerminal = (profile: string) => {
     const p = TERMINAL_PROFILES.find((x) => x.id === profile);
@@ -313,10 +526,12 @@ export function Terminal({
         id,
         name: p?.name ?? '终端',
         profile,
-        lines: [],
         cwd: active.cwd,
-        input: '',
-        running: false,
+        seq: 0,
+        alive: false,
+        exited: false,
+        exitCode: null,
+        backend: null,
       },
     ]);
     setActiveId(id);
@@ -331,124 +546,22 @@ export function Terminal({
     });
   };
 
-  const run = async (command: string) => {
-    const id = active.id;
-    const cmd = command.trim();
-    if (!cmd || active.running) return;
-    stickToBottomRef.current = true;
-    const parts = getPromptParts(active.profile, active.cwd);
-    // 记录历史（去重相邻重复）
-    setHistory((prev) =>
-      prev[prev.length - 1] === cmd ? prev : [...prev, cmd],
+  const restartTerminal = (id: string) => {
+    setTerminals((prev) =>
+      prev.map((t) =>
+        t.id === id
+          ? {
+              ...t,
+              seq: t.seq + 1,
+              alive: false,
+              exited: false,
+              exitCode: null,
+            }
+          : t,
+      ),
     );
-    setHistoryIndex(-1);
-    runningTabIdRef.current = id;
-    updateTerminal(id, (prev) => ({
-      lines: [
-        ...prev.lines,
-        {
-          type: 'cmd',
-          text: cmd,
-          promptPrefix: parts.prefix,
-          promptPath: parts.path,
-          promptFullPath: parts.fullPath,
-          promptSymbol: parts.symbol,
-        },
-      ],
-      input: '',
-      running: true,
-    }));
-    try {
-      const res = await window.electron.terminal.spawn(
-        cmd,
-        active.cwd || undefined,
-        active.profile,
-      );
-      if (!res?.pid) {
-        runningTabIdRef.current = null;
-        updateTerminal(id, { running: false });
-      }
-    } catch (e: any) {
-      runningTabIdRef.current = null;
-      updateTerminal(id, (prev) => ({
-        lines: [
-          ...prev.lines,
-          { type: 'err', text: String(e?.message || e) },
-        ],
-        running: false,
-      }));
-    }
   };
 
-  const onInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    // Ctrl+C：有选区时保留系统复制，否则停止进程或清空当前输入
-    if (
-      (e.key === 'c' || e.key === 'C') &&
-      e.ctrlKey &&
-      !e.shiftKey &&
-      !e.altKey
-    ) {
-      const selected = window.getSelection()?.toString();
-      const inputHasSelection =
-        e.currentTarget.selectionStart !== e.currentTarget.selectionEnd;
-      if (selected || inputHasSelection) {
-        return;
-      }
-      e.preventDefault();
-      if (active.running) {
-        void window.electron.terminal.kill();
-      } else if (active.input) {
-        setHistoryIndex(-1);
-        updateTerminal(active.id, { input: '' });
-      }
-      return;
-    }
-    // Ctrl+L 清屏
-    if (
-      (e.key === 'l' || e.key === 'L') &&
-      e.ctrlKey &&
-      !e.shiftKey &&
-      !e.altKey
-    ) {
-      e.preventDefault();
-      updateTerminal(active.id, { lines: [] });
-      return;
-    }
-    if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      if (!history.length) return;
-      const idx =
-        historyIndex < 0 ? history.length - 1 : Math.max(0, historyIndex - 1);
-      setHistoryIndex(idx);
-      updateTerminal(active.id, { input: history[idx] });
-      return;
-    }
-    if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      if (historyIndex < 0) return;
-      const idx = historyIndex + 1;
-      if (idx >= history.length) {
-        setHistoryIndex(-1);
-        updateTerminal(active.id, { input: '' });
-      } else {
-        setHistoryIndex(idx);
-        updateTerminal(active.id, { input: history[idx] });
-      }
-      return;
-    }
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      void run(active.input);
-    }
-  };
-
-  const handleBodyClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest('a, button, input')) return;
-    if (window.getSelection()?.toString()) return;
-    inputRef.current?.focus();
-  };
-
-  const promptParts = getPromptParts(active.profile, active.cwd);
   const canCloseTabs = terminals.length > 1;
 
   return (
@@ -482,22 +595,27 @@ export function Terminal({
             {terminals.map((t) => (
               <div
                 key={t.id}
-                className={`terminal-tab${t.id === active.id ? ' active' : ''}${t.running ? ' running' : ''}${canCloseTabs ? ' closable' : ''}`}
+                className={`terminal-tab${t.id === active.id ? ' active' : ''}${t.alive ? ' running' : ''}${t.exited ? ' exited' : ''}${canCloseTabs ? ' closable' : ''}`}
               >
                 <button
                   type="button"
                   className="terminal-tab-label"
-                  title={t.cwd || t.name}
+                  title={
+                    t.exited
+                      ? `${t.name}（已退出${t.exitCode != null ? `: ${t.exitCode}` : ''}）`
+                      : t.cwd || t.name
+                  }
                   onClick={() => setActiveId(t.id)}
                 >
-                  {t.running ? (
-                    <span className="terminal-tab-dot" aria-hidden="true" />
-                  ) : (
-                    <span className="terminal-tab-icon">
-                      {renderProfileIcon(t.profile)}
-                    </span>
-                  )}
+                  <span className="terminal-tab-icon">
+                    {renderProfileIcon(t.profile)}
+                  </span>
                   <span className="terminal-tab-name">{t.name}</span>
+                  {t.exited ? (
+                    <span className="terminal-tab-exited" title="进程已退出">
+                      已退出
+                    </span>
+                  ) : null}
                 </button>
                 {canCloseTabs ? (
                   <button
@@ -526,30 +644,27 @@ export function Terminal({
           </div>
         </div>
         <div className="terminal-actions">
-          {active.running ? (
-            <>
-              <span className="terminal-running-pill">
-                <span className="terminal-running-dot" aria-hidden="true" />
-                运行中
-              </span>
-              <button
-                type="button"
-                className="terminal-action-btn danger"
-                title="停止进程 (Ctrl+C)"
-                aria-label="停止进程"
-                onClick={() => void window.electron.terminal.kill()}
-              >
-                <svg
-                  viewBox="0 0 16 16"
-                  width="14"
-                  height="14"
-                  fill="currentColor"
-                  aria-hidden="true"
-                >
-                  <rect x="4" y="4" width="8" height="8" rx="1.5" />
-                </svg>
-              </button>
-            </>
+          {active.backend ? (
+            <span
+              className={`terminal-mode-badge${active.backend === 'pipe' ? ' fallback' : ''}`}
+              title={
+                active.backend === 'pty'
+                  ? '真 PTY 交互会话（支持方向键、进度条与全屏 CLI）'
+                  : '兼容管道模式（node-pty 不可用时自动降级）'
+              }
+            >
+              {active.backend === 'pty' ? 'PTY' : '兼容'}
+            </span>
+          ) : null}
+          {active.exited ? (
+            <button
+              type="button"
+              className="terminal-restart-btn"
+              title="重新启动终端进程"
+              onClick={() => restartTerminal(active.id)}
+            >
+              重启
+            </button>
           ) : null}
           <div className="terminal-add-wrap" ref={addWrapRef}>
             <div className="terminal-split-btn">
@@ -623,11 +738,12 @@ export function Terminal({
           <button
             type="button"
             className="terminal-action-btn"
-            title="清屏 (Ctrl+L)"
+            title="清屏"
             aria-label="清屏"
             onClick={() => {
-              updateTerminal(active.id, { lines: [] });
-              inputRef.current?.focus();
+              const acts = actionsMapRef.current.get(active.id);
+              acts?.clear();
+              acts?.focus();
             }}
           >
             <svg
@@ -670,64 +786,25 @@ export function Terminal({
       </div>
       <div
         className="terminal-body"
-        ref={bodyRef}
-        onScroll={onScroll}
-        onClick={handleBodyClick}
+        onClick={() => actionsMapRef.current.get(active.id)?.focus()}
       >
-        {active.lines.map((line, i) =>
-          line.type === 'cmd' ? (
-            <div key={i} className="term-line cmd">
-              <span className="term-cmd-prompt">
-                {line.promptPrefix ? (
-                  <span className="term-ps-prefix">{line.promptPrefix}</span>
-                ) : null}
-                {line.promptPath ? (
-                  <span className="term-ps-path" title={line.promptFullPath}>
-                    {line.promptPath}
-                  </span>
-                ) : null}
-                <span className="term-ps-symbol">
-                  {line.promptSymbol ?? '>'}
-                </span>
-              </span>
-              <span className="term-cmd-text">{line.text}</span>
-            </div>
-          ) : (
-            <div key={i} className={`term-line ${line.type}`}>
-              {renderLine(line.text, onOpenBrowser)}
-            </div>
-          ),
-        )}
-        <div className={`term-prompt${active.running ? ' running' : ''}`}>
-          <span className="term-ps" title={promptParts.fullPath}>
-            {promptParts.prefix ? (
-              <span className="term-ps-prefix">{promptParts.prefix}</span>
-            ) : null}
-            {promptParts.path ? (
-              <span className="term-ps-path">{promptParts.path}</span>
-            ) : null}
-            <span className="term-ps-symbol">{promptParts.symbol}</span>
-          </span>
-          <input
-            ref={inputRef}
-            aria-label="终端命令"
-            value={active.input}
-            placeholder={
-              active.running
-                ? '命令执行中，按 Ctrl+C 停止...'
-                : hasExecutedCmd
-                  ? ''
-                  : '输入命令，按 Enter 执行...'
-            }
-            onChange={(e) =>
-              updateTerminal(active.id, { input: e.target.value })
-            }
-            onKeyDown={onInputKeyDown}
-            autoFocus
-            spellCheck={false}
-            autoComplete="off"
+        {terminals.map((t) => (
+          <XtermPane
+            key={t.id}
+            tabId={t.id}
+            profile={t.profile}
+            initialCwd={t.cwd}
+            sessionSeq={t.seq}
+            active={t.id === active.id}
+            height={height}
+            theme={theme}
+            skinKey={skinId}
+            onOpenBrowser={onOpenBrowser}
+            onReady={handlePaneReady}
+            onExit={handlePaneExit}
+            registerActions={registerActions}
           />
-        </div>
+        ))}
       </div>
     </div>
   );

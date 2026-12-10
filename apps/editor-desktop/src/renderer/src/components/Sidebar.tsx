@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { FileTree, FolderIcon } from './FileTree';
 import { GitPanel } from './git';
+import { SearchPanel } from './SearchPanel';
 import type { SidebarView } from './ActivityBar';
 import type { WorkspaceNode, WorkspaceRootInfo } from '../mode/types';
 import type {
@@ -35,6 +36,11 @@ export function Sidebar({
   onOpenCommitDiff,
   onWorktreeChanged,
   onAfterGitMutation,
+  searchFocusToken,
+  searchInitialQuery,
+  searchOpenReplaceToken,
+  onOpenMatch,
+  onSearchFilesModified,
 }: {
   view: SidebarView;
   workspaceRoot: string;
@@ -59,6 +65,16 @@ export function Sidebar({
   onOpenCommitDiff: (hash: string, file: GitCommitFile) => void;
   onWorktreeChanged: (paths?: string[]) => Promise<void>;
   onAfterGitMutation: () => Promise<void>;
+  searchFocusToken: number;
+  searchInitialQuery?: string;
+  searchOpenReplaceToken: number;
+  onOpenMatch: (
+    path: string,
+    line: number,
+    column: number,
+    length: number,
+  ) => void;
+  onSearchFilesModified: (paths: string[]) => Promise<void>;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -86,7 +102,15 @@ export function Sidebar({
   }, [menuOpen]);
 
   return (
-    <aside className={`sidebar${view === 'git' ? ' sidebar-git' : ''}`}>
+    <aside
+      className={`sidebar${
+        view === 'git'
+          ? ' sidebar-git'
+          : view === 'search'
+            ? ' sidebar-search'
+            : ''
+      }`}
+    >
       {view === 'explorer' ? (
         <>
           <div className="sidebar-root">
@@ -232,6 +256,16 @@ export function Sidebar({
             </div>
           ) : null}
         </>
+      ) : view === 'search' ? (
+        <SearchPanel
+          enabled={roots.length > 0}
+          nodes={nodes}
+          focusToken={searchFocusToken}
+          initialQuery={searchInitialQuery}
+          openReplaceToken={searchOpenReplaceToken}
+          onOpenMatch={onOpenMatch}
+          onFilesModified={onSearchFilesModified}
+        />
       ) : (
         <GitPanel
           enabled={roots.length > 0}

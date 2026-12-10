@@ -1,5 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { cleanIpcError, isFileMissingError } from '../errors';
+import { isImageFile } from '../fileIcons';
+import { notifyLspSave } from '../lsp/monacoLsp';
 import type { FileChange } from '../mode/types';
 import type { AgentBackend, EditorTab } from './useAgentRun';
 
@@ -73,13 +75,50 @@ export function useEditorTabs({
         return;
       }
 
+      if (isImageFile(path)) {
+        if (!backend.workspace.readImage) {
+          throw new Error('当前模式不支持内置图片预览');
+        }
+        const img = await backend.workspace.readImage(path);
+        const imageTab: EditorTab = {
+          path,
+          content: '',
+          savedContent: '',
+          kind: 'image',
+          imageUrl: img.dataUrl,
+          imageSizeBytes: img.sizeBytes,
+          imageMime: img.mime,
+          missingError: undefined,
+          diskConflictContent: undefined,
+        };
+        setEditorTabs((tabs) => {
+          const has = tabs.some((tab) => tab.path === path);
+          if (!has) return [...tabs, imageTab];
+          return tabs.map((tab) => (tab.path === path ? imageTab : tab));
+        });
+        if (requestId === openFileRequestRef.current) {
+          setActiveFile(path);
+          setFileContentState('');
+          setSavedContentState('');
+        }
+        return;
+      }
+
       const content = await backend.workspace.readFile(path);
       setEditorTabs((tabs) => {
         const has = tabs.some((tab) => tab.path === path);
-        if (!has) return [...tabs, { path, content, savedContent: content }];
+        if (!has)
+          return [...tabs, { path, content, savedContent: content, kind: 'text' }];
         return tabs.map((tab) =>
           tab.path === path
-            ? { path, content, savedContent: content, missingError: undefined }
+            ? {
+                path,
+                content,
+                savedContent: content,
+                kind: 'text',
+                missingError: undefined,
+                diskConflictContent: undefined,
+              }
             : tab,
         );
       });
@@ -145,7 +184,12 @@ export function useEditorTabs({
     if (!tabsToClose.length) return;
 
     const dirtyPaths = tabsToClose
-      .filter((tab) => !tab.missingError && tab.content !== tab.savedContent)
+      .filter(
+        (tab) =>
+          tab.kind !== 'image' &&
+          !tab.missingError &&
+          tab.content !== tab.savedContent,
+      )
       .map((tab) => tab.path);
     if (!dirtyPaths.length) {
       removeEditorTabs(tabsToClose.map((tab) => tab.path));
@@ -223,41 +267,80 @@ export function useEditorTabs({
   const activeTab = editorTabs.find((item) => item.path === activeFile);
   const dirty =
     Boolean(activeFile) &&
+    activeTab?.kind !== 'image' &&
     !activeTab?.missingError &&
     fileContent !== savedContent;
 
-  const saveCurrent = useCallback(async () => {
-    if (!activeFile || activeTab?.missingError || !backend.workspace.writeFile)
-      return;
-    try {
-      await backend.workspace.writeFile(activeFile, fileContent);
-      setSavedContent(fileContent);
-      setError('');
-    } catch (e: any) {
-      setError(e?.message || String(e));
-    }
-  }, [
-    activeFile,
-    activeTab?.missingError,
-    fileContent,
-    backend,
-    setSavedContent,
-    setError,
-  ]);
+  const saveCurrent = useCallback(
+    async (overrideContent?: string) => {
+      if (
+        !activeFile ||
+        activeTab?.kind === 'image' ||
+        activeTab?.missingError ||
+        !backend.workspace.writeFile
+      )
+        return;
+      const contentToSave =
+        overrideContent !== undefined ? overrideContent : fileContent;
+      try {
+        await backend.workspace.writeFile(activeFile, contentToSave);
+        notifyLspSave(activeFile, contentToSave);
+        if (overrideContent !== undefined) {
+          setFileContentState(contentToSave);
+        }
+        setSavedContent(contentToSave);
+        setEditorTabs((tabs) =>
+          tabs.map((item) =>
+            item.path === activeFile
+              ? {
+                  ...item,
+                  content: contentToSave,
+                  savedContent: contentToSave,
+                  diskConflictContent: undefined,
+                }
+              : item,
+          ),
+        );
+        setError('');
+      } catch (e: any) {
+        setError(e?.message || String(e));
+      }
+    },
+    [
+      activeFile,
+      activeTab?.kind,
+      activeTab?.missingError,
+      fileContent,
+      backend,
+      setFileContentState,
+      setSavedContent,
+      setError,
+    ],
+  );
 
   /** 保存所有未保存（dirty）的文件 */
   const saveAllDirty = useCallback(async () => {
     if (!backend.workspace.writeFile) return;
     for (const tab of editorTabs) {
-      if (tab.missingError || tab.content === tab.savedContent) continue;
+      if (
+        tab.kind === 'image' ||
+        tab.missingError ||
+        tab.content === tab.savedContent
+      )
+        continue;
       try {
         await backend.workspace.writeFile(tab.path, tab.content);
+        notifyLspSave(tab.path, tab.content);
         // 直接更新被保存标签的 savedContent：setSavedContent 只作用于
         // activeFile，用它会导致非活动标签的未保存圆点不消失。
         setEditorTabs((tabs) =>
           tabs.map((item) =>
             item.path === tab.path
-              ? { ...item, savedContent: item.content }
+              ? {
+                  ...item,
+                  savedContent: item.content,
+                  diskConflictContent: undefined,
+                }
               : item,
           ),
         );
@@ -268,6 +351,48 @@ export function useEditorTabs({
       }
     }
   }, [editorTabs, backend, activeFile, setError]);
+
+  /** 放弃当前未保存草稿，重新从磁盘加载最新内容 */
+  const reloadTabFromDisk = useCallback(
+    async (path: string) => {
+      try {
+        const content = await backend.workspace.readFile(path);
+        setEditorTabs((tabs) =>
+          tabs.map((item) =>
+            item.path === path
+              ? {
+                  ...item,
+                  content,
+                  savedContent: content,
+                  kind: 'text',
+                  missingError: undefined,
+                  diskConflictContent: undefined,
+                }
+              : item,
+          ),
+        );
+        if (path === activeFile) {
+          setFileContentState(content);
+          setSavedContentState(content);
+        }
+      } catch (e: unknown) {
+        const { message, detail } = cleanIpcError(e);
+        setError(detail ? `${message}\n${detail}` : message);
+      }
+    },
+    [backend, activeFile, setError],
+  );
+
+  /** 忽略外部磁盘冲突提示，继续保留当前编辑器里的修改 */
+  const dismissTabDiskConflict = useCallback((path: string) => {
+    setEditorTabs((tabs) =>
+      tabs.map((item) =>
+        item.path === path
+          ? { ...item, diskConflictContent: undefined }
+          : item,
+      ),
+    );
+  }, []);
 
   return {
     editorTabs,
@@ -295,6 +420,8 @@ export function useEditorTabs({
     selectEditorTab,
     saveCurrent,
     saveAllDirty,
+    reloadTabFromDisk,
+    dismissTabDiskConflict,
     dirty,
   };
 }

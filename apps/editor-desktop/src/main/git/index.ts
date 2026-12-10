@@ -1,5 +1,10 @@
 export { gitStatus } from './status.js';
-export { gitDiff, gitDiffContent, gitFileHead } from './diff.js';
+export {
+  gitDiff,
+  gitDiffContent,
+  gitFileHead,
+  gitContextSummary,
+} from './diff.js';
 export {
   gitStage,
   gitUnstage,

@@ -8,16 +8,40 @@ import {
 } from 'react';
 import * as monaco from 'monaco-editor';
 import { useTheme } from '../theme/ThemeContext';
+import { useEditorSettings } from '../settings/EditorSettingsContext';
 import { diffLines } from '../diff';
 import { isBrowserPreviewableFile } from '../fileIcons';
 import { computeGutterChanges } from '../gitGutter';
 import type { FileEdit } from '../mode/types';
+import {
+  attachModelToLsp,
+  notifyLspChange,
+} from '../lsp/monacoLsp';
+import {
+  registerGlobalInlineCompletionProvider,
+  registerInlineModelPath,
+  setInlineCompletionEnabled,
+} from '../lsp/inlineCompletion';
+import { registerDiagnosticModelPath } from '../lsp/diagnosticsStore';
+import {
+  InlineEditOverlay,
+  type InlineEditTarget,
+} from './InlineEditOverlay';
+
+export interface FormatActionResult {
+  changed: boolean;
+  content?: string;
+  error?: string;
+}
 
 export interface CodeEditorHandle {
   applyStreamingEdit: (edit: FileEdit) => Promise<void>;
   focus: () => void;
   getValue: () => string;
   getSelection: () => string;
+  openInlineEdit: () => void;
+  formatDocument: () => Promise<FormatActionResult>;
+  revealLine: (line: number, column?: number) => void;
 }
 
 export interface EditorStatusInfo {
@@ -28,14 +52,24 @@ export interface EditorStatusInfo {
   tabSize: number;
 }
 
+export interface EditorRevealTarget {
+  line: number;
+  column: number;
+  length: number;
+  seq: number;
+}
+
 interface CodeEditorProps {
   path: string;
   value: string;
   gitHeadContent?: string | null;
+  revealTarget?: EditorRevealTarget | null;
   onChange?: (value: string) => void;
   onAskAI?: (path: string, selection?: string) => void;
   onOpenInBrowser?: (path: string) => void;
   onStatusChange?: (status: EditorStatusInfo) => void;
+  onOpenSymbolPicker?: () => void;
+  onNotifyError?: (message: string) => void;
 }
 
 export function languageFor(path: string): string {
@@ -172,36 +206,133 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
       path,
       value,
       gitHeadContent = null,
+      revealTarget = null,
       onChange,
       onAskAI,
       onOpenInBrowser,
       onStatusChange,
+      onOpenSymbolPicker,
+      onNotifyError,
     },
     ref,
   ) => {
     const host = useRef<HTMLDivElement>(null);
+    const wrapRef = useRef<HTMLDivElement>(null);
     const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
     const modelRef = useRef<monaco.editor.ITextModel | null>(null);
     const onChangeRef = useRef(onChange);
     const onAskAIRef = useRef(onAskAI);
     const onOpenInBrowserRef = useRef(onOpenInBrowser);
     const onStatusChangeRef = useRef(onStatusChange);
+    const onOpenSymbolPickerRef = useRef(onOpenSymbolPicker);
+    const onNotifyErrorRef = useRef(onNotifyError);
     const valueRef = useRef(value);
     const gitHeadRef = useRef<string | null>(gitHeadContent);
+    const revealTargetRef = useRef(revealTarget);
     const gutterDecorationsRef = useRef<string[]>([]);
     const gutterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const inlineDecorationsRef = useRef<string[]>([]);
+    const openInlineEditRef = useRef<() => void>(() => {});
+    const formatDocumentRef = useRef<() => Promise<FormatActionResult>>(
+      async () => ({ changed: false }),
+    );
     const streamingRef = useRef(false);
     /** 流式编辑队列：保证多个 file_edit 串行执行，不互相覆盖 */
     const queueRef = useRef<Promise<void>>(Promise.resolve());
     const [streaming, setStreaming] = useState(false);
+    const [inlineSession, setInlineSession] = useState<{
+      target: InlineEditTarget;
+      range: monaco.Range;
+    } | null>(null);
     const { monacoTheme } = useTheme();
+    const { settings } = useEditorSettings();
+    const settingsRef = useRef(settings);
+    settingsRef.current = settings;
 
     onChangeRef.current = onChange;
     onAskAIRef.current = onAskAI;
     onOpenInBrowserRef.current = onOpenInBrowser;
     onStatusChangeRef.current = onStatusChange;
+    onOpenSymbolPickerRef.current = onOpenSymbolPicker;
+    onNotifyErrorRef.current = onNotifyError;
+
+    formatDocumentRef.current = async (): Promise<FormatActionResult> => {
+      const editor = editorRef.current;
+      const model = modelRef.current;
+      if (!editor || !model || model.isDisposed()) {
+        return { changed: false };
+      }
+      const current = model.getValue();
+      const formatIpc = window.electron?.workspace?.format;
+      if (typeof formatIpc === 'function') {
+        try {
+          const res = await formatIpc({
+            path,
+            content: current,
+            tabSize: settingsRef.current.tabSize,
+          });
+          if (res.ok && typeof res.formatted === 'string') {
+            if (!res.changed || res.formatted === current) {
+              return { changed: false, content: current };
+            }
+            const pos = editor.getPosition();
+            model.pushEditOperations(
+              [],
+              [{ range: model.getFullModelRange(), text: res.formatted }],
+              () => null,
+            );
+            if (pos && !model.isDisposed()) {
+              const lineNumber = Math.min(
+                pos.lineNumber,
+                model.getLineCount(),
+              );
+              const column = Math.min(
+                pos.column,
+                model.getLineMaxColumn(lineNumber),
+              );
+              editor.setPosition({ lineNumber, column });
+            }
+            return { changed: true, content: res.formatted };
+          }
+          if (!res.unsupported && res.error) {
+            onNotifyErrorRef.current?.(`格式化失败：${res.error}`);
+            return { changed: false, error: res.error };
+          }
+        } catch (e: unknown) {
+          const msg = e instanceof Error ? e.message : String(e);
+          onNotifyErrorRef.current?.(`格式化失败：${msg}`);
+          return { changed: false, error: msg };
+        }
+      }
+
+      const action = editor.getAction('editor.action.formatDocument');
+      if (action) {
+        await action.run();
+      }
+      const after = model.isDisposed() ? current : model.getValue();
+      return { changed: after !== current, content: after };
+    };
     valueRef.current = value;
     gitHeadRef.current = gitHeadContent;
+    revealTargetRef.current = revealTarget;
+
+    const applyRevealTarget = (
+      editor: monaco.editor.IStandaloneCodeEditor,
+      model: monaco.editor.ITextModel,
+      target: EditorRevealTarget,
+    ) => {
+      const lineCount = model.getLineCount();
+      const line = Math.max(1, Math.min(target.line, lineCount));
+      const maxCol = model.getLineMaxColumn(line);
+      const col = Math.max(1, Math.min(target.column, maxCol));
+      const endCol = Math.max(
+        col,
+        Math.min(col + Math.max(0, target.length), maxCol),
+      );
+      editor.revealLineInCenter(line);
+      editor.setSelection(new monaco.Range(line, col, line, endCol));
+      editor.focus();
+    };
 
     const applyGutterDecorations = () => {
       const editor = editorRef.current;
@@ -279,21 +410,174 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
       monaco.editor.setTheme(monacoTheme);
     }, [monacoTheme]);
 
+    const clearInlineEditDecorations = () => {
+      const editor = editorRef.current;
+      if (editor && inlineDecorationsRef.current.length) {
+        inlineDecorationsRef.current = editor.deltaDecorations(
+          inlineDecorationsRef.current,
+          [],
+        );
+      }
+      inlineDecorationsRef.current = [];
+    };
+
+    openInlineEditRef.current = () => {
+      const editor = editorRef.current;
+      const model = modelRef.current;
+      if (!editor || !model || streamingRef.current) return;
+
+      const selection = editor.getSelection();
+      let startLine = 1;
+      let endLine = 1;
+      let range: monaco.Range;
+      let originalCode = '';
+      let isInsert = true;
+
+      if (selection && !selection.isEmpty()) {
+        startLine = selection.startLineNumber;
+        endLine =
+          selection.endColumn === 1 &&
+          selection.endLineNumber > selection.startLineNumber
+            ? selection.endLineNumber - 1
+            : selection.endLineNumber;
+        range = new monaco.Range(
+          startLine,
+          1,
+          endLine,
+          model.getLineMaxColumn(endLine),
+        );
+        originalCode = model.getValueInRange(range);
+        isInsert = false;
+      } else {
+        const pos = editor.getPosition() ?? { lineNumber: 1, column: 1 };
+        startLine = pos.lineNumber;
+        endLine = pos.lineNumber;
+        range = new monaco.Range(
+          pos.lineNumber,
+          pos.column,
+          pos.lineNumber,
+          pos.column,
+        );
+        originalCode = '';
+        isInsert = true;
+      }
+
+      const totalLines = model.getLineCount();
+      const prefixStart = Math.max(1, startLine - 80);
+      const prefixRaw =
+        startLine > 1
+          ? model.getValueInRange(
+              new monaco.Range(
+                prefixStart,
+                1,
+                startLine - 1,
+                model.getLineMaxColumn(startLine - 1),
+              ),
+            )
+          : '';
+      const prefixContext =
+        prefixRaw.length > 4000 ? prefixRaw.slice(-4000) : prefixRaw;
+
+      const suffixEnd = Math.min(totalLines, endLine + 80);
+      const suffixRaw =
+        endLine < totalLines
+          ? model.getValueInRange(
+              new monaco.Range(
+                endLine + 1,
+                1,
+                suffixEnd,
+                model.getLineMaxColumn(suffixEnd),
+              ),
+            )
+          : '';
+      const suffixContext =
+        suffixRaw.length > 4000 ? suffixRaw.slice(0, 4000) : suffixRaw;
+
+      const visiblePos = editor.getScrolledVisiblePosition({
+        lineNumber: startLine,
+        column: 1,
+      });
+      const hostHeight = wrapRef.current?.clientHeight ?? 480;
+      const desiredTop = visiblePos ? visiblePos.top + visiblePos.height + 6 : 24;
+      const top = Math.max(12, Math.min(desiredTop, Math.max(12, hostHeight - 300)));
+
+      inlineDecorationsRef.current = editor.deltaDecorations(
+        inlineDecorationsRef.current,
+        [
+          {
+            range: new monaco.Range(startLine, 1, endLine, 1),
+            options: {
+              isWholeLine: true,
+              className: 'inline-edit-target-line',
+            },
+          },
+        ],
+      );
+
+      setInlineSession({
+        target: {
+          path,
+          language: model.getLanguageId(),
+          startLine,
+          endLine,
+          isInsert,
+          originalCode,
+          prefixContext,
+          suffixContext,
+          top,
+        },
+        range,
+      });
+    };
+
+    const handleAcceptInlineEdit = (generatedCode: string) => {
+      const editor = editorRef.current;
+      const session = inlineSession;
+      clearInlineEditDecorations();
+      setInlineSession(null);
+      if (editor && session) {
+        editor.pushUndoStop();
+        editor.executeEdits('inline-ai', [
+          {
+            range: session.range,
+            text: generatedCode,
+            forceMoveMarkers: true,
+          },
+        ]);
+        editor.pushUndoStop();
+        editor.focus();
+      }
+    };
+
+    const handleCancelInlineEdit = () => {
+      clearInlineEditDecorations();
+      setInlineSession(null);
+      editorRef.current?.focus();
+    };
+
     useEffect(() => {
       if (!host.current) return;
 
       const model = monaco.editor.createModel(value, languageFor(path));
+      model.updateOptions({ tabSize: settingsRef.current.tabSize });
       modelRef.current = model;
-
+      const langId = model.getLanguageId();
+      const detachLsp = attachModelToLsp(model, path, langId);
+      const curSettings = settingsRef.current;
+      registerGlobalInlineCompletionProvider();
+      setInlineCompletionEnabled(curSettings.inlineCompletion);
+      const detachInlinePath = registerInlineModelPath(model, path);
+      const detachDiagPath = registerDiagnosticModelPath(model, path);
       const editor = monaco.editor.create(host.current, {
         model,
         theme: monacoTheme,
         automaticLayout: true,
         fontFamily:
           "'JetBrains Mono', 'Cascadia Code', 'Fira Code', Consolas, 'Microsoft YaHei UI', monospace",
-        fontSize: 14,
-        lineHeight: 22,
-        minimap: { enabled: false },
+        fontSize: curSettings.fontSize,
+        lineHeight: Math.round(curSettings.fontSize * 1.55),
+        minimap: { enabled: curSettings.minimap },
+        inlineSuggest: { enabled: curSettings.inlineCompletion },
         scrollbar: {
           vertical: 'auto',
           horizontal: 'auto',
@@ -301,7 +585,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
           horizontalScrollbarSize: 8,
           useShadows: false,
         },
-        wordWrap: 'on',
+        wordWrap: curSettings.wordWrap,
         unicodeHighlight: {
           ambiguousCharacters: false,
           nonBasicASCII: false,
@@ -311,7 +595,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
         scrollBeyondLastLine: false,
         smoothScrolling: true,
         padding: { top: 12 },
-        lineNumbers: 'on',
+        lineNumbers: curSettings.lineNumbers,
         folding: true,
         renderLineHighlight: 'all',
         glyphMargin: false,
@@ -338,11 +622,53 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
       editor.onDidChangeModelContent(() => {
         // 动画期间不向外报变更，避免父组件刷新覆盖
         if (streamingRef.current) return;
-        onChangeRef.current?.(model.getValue());
+        const nextVal = model.getValue();
+        onChangeRef.current?.(nextVal);
+        notifyLspChange(path, langId, nextVal);
         scheduleGutterUpdate();
       });
 
       applyGutterDecorations();
+      if (revealTargetRef.current) {
+        applyRevealTarget(editor, model, revealTargetRef.current);
+      }
+
+      editor.addAction({
+        id: 'editor.gotoSymbol',
+        label: '转到文件中的符号 (Ctrl+Shift+O)',
+        keybindings: [
+          monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyO,
+        ],
+        contextMenuGroupId: 'navigation',
+        contextMenuOrder: 1.3,
+        run: () => {
+          onOpenSymbolPickerRef.current?.();
+        },
+      });
+
+      editor.addAction({
+        id: 'editor.inlineAI',
+        label: 'AI 行内编辑 (Ctrl+K)',
+        keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyK],
+        contextMenuGroupId: 'navigation',
+        contextMenuOrder: 1.4,
+        run: () => {
+          openInlineEditRef.current();
+        },
+      });
+
+      editor.addAction({
+        id: 'editor.formatDocumentCustom',
+        label: '格式化文档 (Shift+Alt+F)',
+        keybindings: [
+          monaco.KeyMod.Shift | monaco.KeyMod.Alt | monaco.KeyCode.KeyF,
+        ],
+        contextMenuGroupId: '1_modification',
+        contextMenuOrder: 1.5,
+        run: () => {
+          void formatDocumentRef.current();
+        },
+      });
 
       editor.addAction({
         id: 'editor.askAI',
@@ -372,6 +698,9 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
       }
 
       return () => {
+        detachLsp();
+        detachInlinePath();
+        detachDiagPath();
         cursorSub.dispose();
         optionsSub.dispose();
         if (gutterTimerRef.current) {
@@ -379,12 +708,41 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
           gutterTimerRef.current = null;
         }
         gutterDecorationsRef.current = [];
+        inlineDecorationsRef.current = [];
+        setInlineSession(null);
+        if (typeof window.electron?.agent?.abortInlineEdit === 'function') {
+          void window.electron.agent.abortInlineEdit();
+        }
+        if (typeof window.electron?.agent?.abortInlineComplete === 'function') {
+          void window.electron.agent.abortInlineComplete();
+        }
         editor.dispose();
         model.dispose();
       };
       // 只在切换文件时重建编辑器；内容更新走下面的 value effect
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [path]);
+
+    useEffect(() => {
+      if (!revealTarget) return;
+      const editor = editorRef.current;
+      const model = modelRef.current;
+      if (!editor || !model) return;
+      applyRevealTarget(editor, model, revealTarget);
+    }, [revealTarget]);
+
+    useEffect(() => {
+      setInlineCompletionEnabled(settings.inlineCompletion);
+      editorRef.current?.updateOptions({
+        fontSize: settings.fontSize,
+        lineHeight: Math.round(settings.fontSize * 1.55),
+        wordWrap: settings.wordWrap,
+        minimap: { enabled: settings.minimap },
+        lineNumbers: settings.lineNumbers,
+        inlineSuggest: { enabled: settings.inlineCompletion },
+      });
+      modelRef.current?.updateOptions({ tabSize: settings.tabSize });
+    }, [settings]);
 
     /**
      * 同步外部 value 到编辑器。动画期间跳过，避免被覆盖。
@@ -595,17 +953,44 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
           if (!editor || !model || !selection) return '';
           return model.getValueInRange(selection);
         },
+        openInlineEdit: () => openInlineEditRef.current(),
+        formatDocument: () => formatDocumentRef.current(),
+        revealLine: (line: number, column = 1) => {
+          const editor = editorRef.current;
+          const model = modelRef.current;
+          if (!editor || !model || model.isDisposed()) return;
+          const lineNumber = Math.max(1, Math.min(line, model.getLineCount()));
+          const col = Math.max(
+            1,
+            Math.min(column, model.getLineMaxColumn(lineNumber)),
+          );
+          editor.setPosition({ lineNumber, column: col });
+          editor.revealPositionInCenter(
+            { lineNumber, column: col },
+            monaco.editor.ScrollType.Smooth,
+          );
+          editor.focus();
+        },
       }),
       // eslint-disable-next-line react-hooks/exhaustive-deps
       [applyStreamingEdit],
     );
 
     return (
-      <div
-        className="code-editor"
-        ref={host}
-        data-streaming={streaming || undefined}
-      />
+      <div className="code-editor-wrap" ref={wrapRef}>
+        <div
+          className="code-editor"
+          ref={host}
+          data-streaming={streaming || undefined}
+        />
+        {inlineSession ? (
+          <InlineEditOverlay
+            target={inlineSession.target}
+            onAccept={handleAcceptInlineEdit}
+            onCancel={handleCancelInlineEdit}
+          />
+        ) : null}
+      </div>
     );
   },
 );

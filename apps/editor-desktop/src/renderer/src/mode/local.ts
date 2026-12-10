@@ -100,6 +100,18 @@ export class LocalWorkspace implements WorkspaceProvider {
     return r.content;
   }
 
+  async readImage(path: string): Promise<{
+    path: string;
+    dataUrl: string;
+    sizeBytes: number;
+    mime: string;
+  }> {
+    if (typeof window.electron?.workspace?.readImage !== 'function') {
+      throw new Error('图片读取接口尚未就绪，请重启应用以加载更新');
+    }
+    return window.electron.workspace.readImage(path);
+  }
+
   async writeFile(path: string, content: string): Promise<void> {
     await window.electron.workspace.write(path, content);
   }

@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme } from 'electron';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
-import { basename, dirname, join, resolve, sep } from 'path';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'fs';
+import { basename, dirname, extname, join, resolve, sep } from 'path';
 import { pathToFileURL } from 'url';
 import { spawn } from 'child_process';
 import {
@@ -10,11 +10,15 @@ import {
   deleteWorkspacePath,
   execAsync,
   isReadOnlySql,
+  loadProjectRules,
   readWorkspaceFile,
   renameWorkspacePath,
   writeWorkspaceFile,
 } from '@repo/editor-agent';
 import { LocalAgent } from './agent/local-agent.js';
+import { runInlineEdit } from './agent/inline-edit.js';
+import { runInlineComplete } from './agent/inline-complete.js';
+import { formatWorkspaceContent } from './format.js';
 import { ensureDemoWorkspace } from './demo-workspace.js';
 import { browserManager } from './browser.js';
 import { getDatabaseManager } from './database.js';
@@ -25,6 +29,7 @@ import {
   gitCommit,
   gitCommitDiffContent,
   gitCommitFiles,
+  gitContextSummary,
   gitCreateBranch,
   gitDiff,
   gitDiffContent,
@@ -48,6 +53,23 @@ import {
 } from './git/index.js';
 import type { GitDiffScope } from '../shared/git.js';
 import type { DatabaseConnectionInput } from '../shared/database.js';
+import type {
+  WorkspaceReplaceOptions,
+  WorkspaceSearchOptions,
+} from '../shared/search.js';
+import type {
+  FormatDocumentRequest,
+  InlineCompleteRequest,
+  InlineEditRequest,
+} from '../shared/inline-edit.js';
+import { replaceInWorkspace, searchWorkspace } from './search.js';
+import { workspaceWatcher } from './workspace-watcher.js';
+import {
+  terminalPtyManager,
+  type TerminalCreateOptions,
+} from './terminal-pty.js';
+import { lspManager } from './lsp/manager.js';
+import type { LspLanguageId, LspPosition } from '../shared/lsp.js';
 import {
   getConfig,
   setConfig,
@@ -57,11 +79,43 @@ import {
 
 let localAgent: LocalAgent | null = null;
 let controller: AbortController | null = null;
+let inlineEditController: AbortController | null = null;
+let inlineCompleteController: AbortController | null = null;
 /** 终端当前目录（切换工作区时重置） */
 let terminalCwd: string | null = null;
 /** 当前通过 terminal:spawn 启动的进程（用于停止） */
 let spawnedChild: ReturnType<typeof spawn> | null = null;
 let spawnedPid: number | null = null;
+
+const MAX_RECENT_TERMINAL_CHARS = 8000;
+const recentTerminalEntries: string[] = [];
+let recentTerminalChars = 0;
+
+function stripAnsiForLog(s: string): string {
+  return s
+    .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '');
+}
+
+function appendTerminalLog(chunk: string): void {
+  const clean = stripAnsiForLog(chunk);
+  if (!clean) return;
+  recentTerminalEntries.push(clean);
+  recentTerminalChars += clean.length;
+  while (
+    recentTerminalChars > MAX_RECENT_TERMINAL_CHARS &&
+    recentTerminalEntries.length > 1
+  ) {
+    const dropped = recentTerminalEntries.shift()!;
+    recentTerminalChars -= dropped.length;
+  }
+}
+
+function clearTerminalLog(): void {
+  recentTerminalEntries.length = 0;
+  recentTerminalChars = 0;
+}
 
 /** 更新系统主题与窗口底层背景色（避免窗口调整大小时闪烁不一致） */
 function applyWindowTheme(theme: 'light' | 'dark'): void {
@@ -101,6 +155,18 @@ function isInsideWorkspaceRoot(root: string, abs: string): boolean {
   const normAbs = process.platform === 'win32' ? abs.toLowerCase() : abs;
   return normAbs === normRoot || normAbs.startsWith(normRoot + sep);
 }
+
+const IMAGE_MIME_TYPES: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.bmp': 'image/bmp',
+  '.ico': 'image/x-icon',
+  '.avif': 'image/avif',
+};
+const MAX_IMAGE_PREVIEW_BYTES = 20 * 1024 * 1024;
 
 /** 把工作区相对路径解析成允许访问的绝对路径 */
 function resolveWorkspaceAbsPath(roots: string[], relPath: string): string {
@@ -166,6 +232,7 @@ export function registerIpc(): void {
     getAgent().reloadConfig();
     // MCP 配置可能变了：重连服务并重建工具列表
     void mcpManager.reload();
+    lspManager.reloadConfig();
     return saved;
   });
 
@@ -210,6 +277,12 @@ export function registerIpc(): void {
 
   ipcMain.handle('workspace:roots', () => rootInfo());
   ipcMain.handle('workspace:root', () => getAgent().root);
+  ipcMain.handle('workspace:projectRules', () =>
+    loadProjectRules(getAgent().roots).map((r) => ({
+      rootName: r.rootName,
+      fileName: r.fileName,
+    })),
+  );
 
   ipcMain.handle('workspace:open', async () => {
     const win = BrowserWindow.getFocusedWindow();
@@ -226,6 +299,8 @@ export function registerIpc(): void {
     persistRoots();
     terminalCwd = null;
     void gitWatcher.updateRoots(getAgent().roots);
+    workspaceWatcher.updateRoots(getAgent().roots);
+    lspManager.updateRoots(getAgent().roots);
     return rootInfo();
   });
 
@@ -234,6 +309,8 @@ export function registerIpc(): void {
     persistRoots();
     terminalCwd = null;
     void gitWatcher.updateRoots(getAgent().roots);
+    workspaceWatcher.updateRoots(getAgent().roots);
+    lspManager.updateRoots(getAgent().roots);
     return rootInfo();
   });
 
@@ -244,6 +321,8 @@ export function registerIpc(): void {
     persistRoots();
     terminalCwd = null;
     void gitWatcher.updateRoots(getAgent().roots);
+    workspaceWatcher.updateRoots(getAgent().roots);
+    lspManager.updateRoots(getAgent().roots);
     return rootInfo();
   });
 
@@ -266,11 +345,36 @@ export function registerIpc(): void {
     return { url: pathToFileURL(abs).href };
   });
 
+  ipcMain.handle('workspace:readImage', (_event, path: string) => {
+    const roots = getAgent().roots;
+    const abs = resolveWorkspaceAbsPath(roots, path);
+    if (!existsSync(abs)) throw new Error(`文件不存在：${path}`);
+    const stat = statSync(abs);
+    if (!stat.isFile()) throw new Error(`不是文件：${path}`);
+    if (stat.size > MAX_IMAGE_PREVIEW_BYTES) {
+      throw new Error(
+        `图片过大（${(stat.size / (1024 * 1024)).toFixed(1)} MB），仅支持预览 20 MB 以内的图片`,
+      );
+    }
+    const ext = extname(abs).toLowerCase();
+    const mime = IMAGE_MIME_TYPES[ext] ?? 'application/octet-stream';
+    const base64 = readFileSync(abs).toString('base64');
+    return {
+      path,
+      dataUrl: `data:${mime};base64,${base64}`,
+      sizeBytes: stat.size,
+      mime,
+    };
+  });
+
   ipcMain.handle(
     'workspace:write',
     (_event, payload: { path: string; content: string }) => {
       const roots = getAgent().roots;
       if (!roots.length) throw new Error('请先打开文件夹');
+      workspaceWatcher.markSelfWrite(
+        resolveWorkspaceAbsPath(roots, payload.path),
+      );
       writeWorkspaceFile(roots, payload.path, payload.content);
       gitWatcher.trigger();
       return { ok: true };
@@ -280,6 +384,7 @@ export function registerIpc(): void {
   ipcMain.handle('workspace:createFile', (_event, path: string) => {
     const roots = getAgent().roots;
     if (!roots.length) throw new Error('请先打开文件夹');
+    workspaceWatcher.markSelfWrite(resolveWorkspaceAbsPath(roots, path));
     writeWorkspaceFile(roots, path, '');
     gitWatcher.trigger();
     return { ok: true };
@@ -288,6 +393,7 @@ export function registerIpc(): void {
   ipcMain.handle('workspace:createDir', (_event, path: string) => {
     const roots = getAgent().roots;
     if (!roots.length) throw new Error('请先打开文件夹');
+    workspaceWatcher.markSelfWrite(resolveWorkspaceAbsPath(roots, path));
     createWorkspaceDirectory(roots, path);
     gitWatcher.trigger();
     return { ok: true };
@@ -296,6 +402,7 @@ export function registerIpc(): void {
   ipcMain.handle('workspace:delete', (_event, path: string) => {
     const roots = getAgent().roots;
     if (!roots.length) throw new Error('请先打开文件夹');
+    workspaceWatcher.markSelfWrite(resolveWorkspaceAbsPath(roots, path));
     deleteWorkspacePath(roots, path);
     gitWatcher.trigger();
     return { ok: true };
@@ -306,6 +413,12 @@ export function registerIpc(): void {
     (_event, payload: { from: string; to: string }) => {
       const roots = getAgent().roots;
       if (!roots.length) throw new Error('请先打开文件夹');
+      workspaceWatcher.markSelfWrite(
+        resolveWorkspaceAbsPath(roots, payload.from),
+      );
+      workspaceWatcher.markSelfWrite(
+        resolveWorkspaceAbsPath(roots, payload.to),
+      );
       renameWorkspacePath(roots, payload.from, payload.to);
       gitWatcher.trigger();
       return { ok: true };
@@ -317,8 +430,57 @@ export function registerIpc(): void {
     persistRoots();
     terminalCwd = null;
     void gitWatcher.updateRoots([]);
+    workspaceWatcher.updateRoots([]);
+    lspManager.updateRoots([]);
     return { ok: true };
   });
+
+  ipcMain.handle(
+    'workspace:search',
+    (_event, opts: WorkspaceSearchOptions) => {
+      return searchWorkspace(getAgent().roots, opts);
+    },
+  );
+
+  ipcMain.handle(
+    'workspace:replace',
+    (_event, opts: WorkspaceReplaceOptions) => {
+      const roots = getAgent().roots;
+      const res = replaceInWorkspace(roots, opts);
+      for (const p of res.modifiedPaths) {
+        try {
+          workspaceWatcher.markSelfWrite(resolveWorkspaceAbsPath(roots, p));
+        } catch {
+          /* 忽略路径解析失败 */
+        }
+      }
+      if (res.modifiedPaths.length > 0) gitWatcher.trigger();
+      return res;
+    },
+  );
+
+  ipcMain.handle(
+    'workspace:format',
+    async (_event, req: FormatDocumentRequest) => {
+      const roots = getAgent().roots;
+      let targetPath = req.path || 'untitled.txt';
+      if (roots.length > 0 && req.path) {
+        try {
+          targetPath = resolveWorkspaceAbsPath(roots, req.path);
+        } catch {
+          /* 非工作区路径时退化为相对路径 */
+        }
+      }
+      return formatWorkspaceContent(targetPath, req);
+    },
+  );
+
+  workspaceWatcher.setListener((paths) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send('workspace:changed', { paths });
+    }
+  });
+  workspaceWatcher.updateRoots(getAgent().roots);
 
   gitWatcher.onChange(() => {
     for (const win of BrowserWindow.getAllWindows()) {
@@ -328,6 +490,9 @@ export function registerIpc(): void {
   void gitWatcher.updateRoots(getAgent().roots);
 
   ipcMain.handle('git:status', () => gitStatus(getAgent().roots));
+  ipcMain.handle('git:contextSummary', () =>
+    gitContextSummary(getAgent().roots),
+  );
 
   ipcMain.handle(
     'git:diff',
@@ -436,6 +601,67 @@ export function registerIpc(): void {
   );
 
   ipcMain.handle('terminal:cwd', () => terminalCwd || getAgent().root || '');
+  ipcMain.handle('terminal:recentOutput', () =>
+    recentTerminalEntries.join('').slice(-MAX_RECENT_TERMINAL_CHARS).trim(),
+  );
+
+  terminalPtyManager.onData((id, data) => {
+    appendTerminalLog(data);
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) {
+        win.webContents.send('terminal:ptyData', { id, data });
+      }
+    }
+  });
+
+  terminalPtyManager.onExit((id, code) => {
+    appendTerminalLog(`\n[终端退出: ${code ?? 'null'}]\n`);
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) {
+        win.webContents.send('terminal:ptyExit', { id, code });
+      }
+    }
+    gitWatcher.trigger();
+  });
+
+  ipcMain.handle(
+    'terminal:create',
+    (_event, opts: TerminalCreateOptions) => {
+      const fallbackCwd =
+        opts.cwd || terminalCwd || getAgent().root || process.cwd();
+      return terminalPtyManager.create({ ...opts, cwd: fallbackCwd });
+    },
+  );
+
+  ipcMain.on(
+    'terminal:write',
+    (_event, payload: { id: string; data: string }) => {
+      const id = String(payload?.id ?? '');
+      const data = String(payload?.data ?? '');
+      if (!id || !data) return;
+      terminalPtyManager.write(id, data);
+      if (data.includes('\r') || data.includes('\n')) {
+        gitWatcher.trigger();
+      }
+    },
+  );
+
+  ipcMain.on(
+    'terminal:resize',
+    (_event, payload: { id: string; cols: number; rows: number }) => {
+      const id = String(payload?.id ?? '');
+      if (!id) return;
+      terminalPtyManager.resize(
+        id,
+        Number(payload?.cols) || 80,
+        Number(payload?.rows) || 24,
+      );
+    },
+  );
+
+  ipcMain.handle('terminal:dispose', (_event, id: string) =>
+    terminalPtyManager.dispose(String(id ?? '')),
+  );
 
   ipcMain.handle(
     'terminal:run',
@@ -450,6 +676,7 @@ export function registerIpc(): void {
       const cmd = String(payload.cmd ?? '').trim();
       if (!cmd) return { output: '', cwd };
       if (cmd === 'clear' || cmd === 'cls') {
+        clearTerminalLog();
         return { output: '', cwd, clear: true };
       }
       if (cmd === 'cd' || cmd.startsWith('cd ')) {
@@ -462,6 +689,7 @@ export function registerIpc(): void {
         }
         return { output: '', cwd: target };
       }
+      appendTerminalLog(`\n$ ${cmd}\n`);
       // 根据终端类型选择 shell 执行
       const profile = payload.profile || 'cmd';
       let execCmd = cmd;
@@ -478,13 +706,17 @@ export function registerIpc(): void {
           windowsHide: true,
           encoding: 'buffer',
         });
+        const output = decodeProcOutput(stdout, stderr);
+        if (output) appendTerminalLog(output);
         return {
-          output: decodeProcOutput(stdout, stderr),
+          output,
           cwd,
         };
       } catch (e: any) {
+        const output = `${decodeProcOutput(e.stdout, e.stderr)}${e.message || ''}`;
+        if (output) appendTerminalLog(output);
         return {
-          output: `${decodeProcOutput(e.stdout, e.stderr)}${e.message || ''}`,
+          output,
           cwd,
         };
       } finally {
@@ -506,6 +738,7 @@ export function registerIpc(): void {
       const cmd = String(payload.cmd ?? '').trim();
       if (!cmd) return { pid: 0 };
       if (cmd === 'clear' || cmd === 'cls') {
+        clearTerminalLog();
         if (!event.sender.isDestroyed())
           event.sender.send('terminal:output', { type: 'clear' });
         return { pid: 0 };
@@ -527,6 +760,7 @@ export function registerIpc(): void {
           event.sender.send('terminal:output', { type: 'cwd', cwd: target });
         return { pid: 0 };
       }
+      appendTerminalLog(`\n$ ${cmd}\n`);
       const profile = payload.profile || 'cmd';
       let shell: string;
       let args: string[];
@@ -542,6 +776,7 @@ export function registerIpc(): void {
       }
       const child = spawn(shell, args, { cwd, windowsHide: true });
       const send = (data: string) => {
+        appendTerminalLog(data);
         if (!event.sender.isDestroyed())
           event.sender.send('terminal:output', { type: 'data', data });
       };
@@ -552,6 +787,7 @@ export function registerIpc(): void {
           spawnedChild = null;
           spawnedPid = null;
         }
+        appendTerminalLog(`\n[exit code: ${code ?? 'null'}]\n`);
         if (!event.sender.isDestroyed())
           event.sender.send('terminal:output', { type: 'exit', code });
         gitWatcher.trigger();
@@ -643,6 +879,44 @@ export function registerIpc(): void {
 
   ipcMain.handle('agent:abort', () => {
     controller?.abort();
+  });
+
+  ipcMain.handle(
+    'agent:inlineEdit',
+    async (_event, payload: InlineEditRequest) => {
+      inlineEditController?.abort();
+      const ctrl = new AbortController();
+      inlineEditController = ctrl;
+      try {
+        return await runInlineEdit(getAgent().roots, payload, ctrl.signal);
+      } finally {
+        if (inlineEditController === ctrl) inlineEditController = null;
+      }
+    },
+  );
+
+  ipcMain.handle('agent:abortInlineEdit', () => {
+    inlineEditController?.abort();
+    inlineEditController = null;
+  });
+
+  ipcMain.handle(
+    'agent:inlineComplete',
+    async (_event, payload: InlineCompleteRequest) => {
+      inlineCompleteController?.abort();
+      const ctrl = new AbortController();
+      inlineCompleteController = ctrl;
+      try {
+        return await runInlineComplete(getAgent().roots, payload, ctrl.signal);
+      } finally {
+        if (inlineCompleteController === ctrl) inlineCompleteController = null;
+      }
+    },
+  );
+
+  ipcMain.handle('agent:abortInlineComplete', () => {
+    inlineCompleteController?.abort();
+    inlineCompleteController = null;
   });
 
   ipcMain.handle(
@@ -776,6 +1050,81 @@ export function registerIpc(): void {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, JSON.stringify(sessions), 'utf8');
   });
+
+  // 非 TS 语言智能（LSP）
+  lspManager.updateRoots(getAgent().roots);
+  lspManager.onDiagnostics((ev) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send('lsp:diagnostics', ev);
+    }
+  });
+  lspManager.onStatusChange(() => {
+    const statuses = lspManager.getStatuses();
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send('lsp:statusChanged', statuses);
+    }
+  });
+
+  ipcMain.handle('lsp:status', () => lspManager.getStatuses());
+  ipcMain.handle('lsp:restart', (_event, languageId: LspLanguageId) =>
+    lspManager.restart(languageId),
+  );
+  ipcMain.handle(
+    'lsp:didOpen',
+    (
+      _event,
+      payload: { path: string; languageId: LspLanguageId; text: string },
+    ) => lspManager.didOpen(payload.path, payload.languageId, payload.text),
+  );
+  ipcMain.handle(
+    'lsp:didChange',
+    (
+      _event,
+      payload: { path: string; languageId: LspLanguageId; text: string },
+    ) => lspManager.didChange(payload.path, payload.languageId, payload.text),
+  );
+  ipcMain.handle(
+    'lsp:didSave',
+    (_event, payload: { path: string; text?: string }) => {
+      lspManager.didSave(payload.path, payload.text);
+    },
+  );
+  ipcMain.handle('lsp:didClose', (_event, path: string) => {
+    lspManager.didClose(path);
+  });
+  ipcMain.handle(
+    'lsp:completion',
+    (
+      _event,
+      payload: {
+        path: string;
+        languageId: LspLanguageId;
+        position: LspPosition;
+      },
+    ) => lspManager.completion(payload.path, payload.languageId, payload.position),
+  );
+  ipcMain.handle(
+    'lsp:hover',
+    (
+      _event,
+      payload: {
+        path: string;
+        languageId: LspLanguageId;
+        position: LspPosition;
+      },
+    ) => lspManager.hover(payload.path, payload.languageId, payload.position),
+  );
+  ipcMain.handle(
+    'lsp:definition',
+    (
+      _event,
+      payload: {
+        path: string;
+        languageId: LspLanguageId;
+        position: LspPosition;
+      },
+    ) => lspManager.definition(payload.path, payload.languageId, payload.position),
+  );
 
   // 启动时按配置连接 MCP Server（连接完成后 LocalAgent 会重建工具列表）
   void mcpManager.reload();

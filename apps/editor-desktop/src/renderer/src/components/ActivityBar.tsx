@@ -1,4 +1,4 @@
-export type SidebarView = 'explorer' | 'git';
+export type SidebarView = 'explorer' | 'search' | 'git';
 
 /** 最左侧 VS Code 风格 Activity Bar：侧栏视图、底部面板入口与设置 */
 export function ActivityBar({
@@ -27,6 +27,7 @@ export function ActivityBar({
   onOpenSettings: () => void;
 }) {
   const explorerActive = sidebarOpen && activeView === 'explorer';
+  const searchActive = sidebarOpen && activeView === 'search';
   const gitActive = sidebarOpen && activeView === 'git';
 
   return (
@@ -53,6 +54,30 @@ export function ActivityBar({
           >
             <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
             <path d="M14 2v6h6" />
+          </svg>
+        </button>
+
+        <button
+          type="button"
+          className={`activity-btn${searchActive ? ' active' : ''}`}
+          title="全局搜索 (Ctrl+Shift+F)"
+          aria-label="全局搜索"
+          aria-pressed={searchActive}
+          onClick={() => onSelectView('search')}
+        >
+          <svg
+            viewBox="0 0 24 24"
+            width="20"
+            height="20"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden
+          >
+            <circle cx="10.5" cy="10.5" r="6.5" />
+            <path d="m15.5 15.5 5 5" />
           </svg>
         </button>
 

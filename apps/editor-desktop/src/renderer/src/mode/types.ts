@@ -52,6 +52,8 @@ export interface AppConfig {
   databaseApproval: 'ask' | 'auto';
   /** MCP Server 列表（本地模式注入工具） */
   mcpServers: McpServerConfig[];
+  /** 非 TS 语言服务器（LSP）配置 */
+  lspServers?: LspServerConfig[];
   local: { workspaceRoot?: string };
   remote: { model?: string };
 }
@@ -62,6 +64,8 @@ export type {
   McpTransport,
 } from '../../../shared/mcp';
 import type { McpServerConfig } from '../../../shared/mcp';
+export type { LspServerConfig, LspServerStatus } from '../../../shared/lsp';
+import type { LspServerConfig } from '../../../shared/lsp';
 
 /** 数据库连接类型与演示 id 统一从 shared 引用，避免主/渲染进程漂移 */
 export type {
@@ -164,6 +168,13 @@ export interface WorkspaceProvider {
   tree(): Promise<WorkspaceNode[]>;
   /** 读文件 */
   readFile(path: string): Promise<string>;
+  /** 读图片（返回 data URL 与大小） */
+  readImage?(path: string): Promise<{
+    path: string;
+    dataUrl: string;
+    sizeBytes: number;
+    mime: string;
+  }>;
   /** 写文件（手动保存） */
   writeFile?(path: string, content: string): Promise<void>;
   /** 清空当前工作区 */

@@ -19,6 +19,30 @@ import type {
   DatabaseConfig,
   DatabaseConnectionInput,
 } from '../shared/database.js';
+import type {
+  WorkspaceReplaceOptions,
+  WorkspaceReplaceResult,
+  WorkspaceSearchOptions,
+  WorkspaceSearchResult,
+} from '../shared/search.js';
+import type {
+  FormatDocumentRequest,
+  FormatDocumentResult,
+  InlineCompleteRequest,
+  InlineCompleteResult,
+  InlineEditRequest,
+  InlineEditResult,
+  ProjectRuleSummary,
+} from '../shared/inline-edit.js';
+import type {
+  LspCompletionItem,
+  LspDiagnosticsEvent,
+  LspHoverResult,
+  LspLanguageId,
+  LspLocation,
+  LspPosition,
+  LspServerStatus,
+} from '../shared/lsp.js';
 import type { DatabaseSchema } from '@repo/editor-agent';
 
 interface AgentFileChange {
@@ -89,12 +113,24 @@ const api = {
     ): Promise<Array<{ name: string; path: string }>> =>
       ipcRenderer.invoke('workspace:remove', path),
     root: (): Promise<string | null> => ipcRenderer.invoke('workspace:root'),
+    projectRules: (): Promise<ProjectRuleSummary[]> =>
+      ipcRenderer.invoke('workspace:projectRules'),
     tree: (): Promise<{ root: string; nodes: unknown[] }> =>
       ipcRenderer.invoke('workspace:tree'),
     read: (path: string): Promise<{ path: string; content: string }> =>
       ipcRenderer.invoke('workspace:read', path),
     fileUrl: (path: string): Promise<{ url: string }> =>
       ipcRenderer.invoke('workspace:fileUrl', path),
+    readImage: (
+      path: string,
+    ): Promise<{ path: string; dataUrl: string; sizeBytes: number; mime: string }> =>
+      ipcRenderer.invoke('workspace:readImage', path),
+    onChanged: (callback: (payload: { paths: string[] }) => void): (() => void) => {
+      const listener = (_event: unknown, payload: unknown) =>
+        callback((payload as { paths?: string[] })?.paths ? (payload as { paths: string[] }) : { paths: [] });
+      ipcRenderer.on('workspace:changed', listener);
+      return () => ipcRenderer.removeListener('workspace:changed', listener);
+    },
     write: (path: string, content: string): Promise<{ ok: boolean }> =>
       ipcRenderer.invoke('workspace:write', { path, content }),
     createFile: (path: string): Promise<{ ok: boolean }> =>
@@ -107,6 +143,12 @@ const api = {
       ipcRenderer.invoke('workspace:rename', { from, to }),
     clear: (): Promise<{ ok: boolean }> =>
       ipcRenderer.invoke('workspace:clear'),
+    search: (opts: WorkspaceSearchOptions): Promise<WorkspaceSearchResult> =>
+      ipcRenderer.invoke('workspace:search', opts),
+    replace: (opts: WorkspaceReplaceOptions): Promise<WorkspaceReplaceResult> =>
+      ipcRenderer.invoke('workspace:replace', opts),
+    format: (req: FormatDocumentRequest): Promise<FormatDocumentResult> =>
+      ipcRenderer.invoke('workspace:format', req),
   },
   git: {
     status: (): Promise<GitStatusResult> => ipcRenderer.invoke('git:status'),
@@ -182,9 +224,50 @@ const api = {
       ipcRenderer.on('git:changed', listener);
       return () => ipcRenderer.removeListener('git:changed', listener);
     },
+    contextSummary: (): Promise<{ ok: boolean; summary: string }> =>
+      ipcRenderer.invoke('git:contextSummary'),
   },
   terminal: {
     cwd: (): Promise<string> => ipcRenderer.invoke('terminal:cwd'),
+    recentOutput: (): Promise<string> =>
+      ipcRenderer.invoke('terminal:recentOutput'),
+    create: (opts: {
+      id: string;
+      profile?: string;
+      cwd?: string;
+      cols?: number;
+      rows?: number;
+    }): Promise<{
+      ok: boolean;
+      pid: number;
+      backend: 'pty' | 'pipe';
+      cwd: string;
+      error?: string;
+    }> => ipcRenderer.invoke('terminal:create', opts),
+    write: (id: string, data: string): void => {
+      ipcRenderer.send('terminal:write', { id, data });
+    },
+    resize: (id: string, cols: number, rows: number): void => {
+      ipcRenderer.send('terminal:resize', { id, cols, rows });
+    },
+    dispose: (id: string): Promise<boolean> =>
+      ipcRenderer.invoke('terminal:dispose', id),
+    onPtyData: (
+      callback: (ev: { id: string; data: string }) => void,
+    ): (() => void) => {
+      const listener = (_event: unknown, ev: unknown) =>
+        callback(ev as { id: string; data: string });
+      ipcRenderer.on('terminal:ptyData', listener);
+      return () => ipcRenderer.removeListener('terminal:ptyData', listener);
+    },
+    onPtyExit: (
+      callback: (ev: { id: string; code: number | null }) => void,
+    ): (() => void) => {
+      const listener = (_event: unknown, ev: unknown) =>
+        callback(ev as { id: string; code: number | null });
+      ipcRenderer.on('terminal:ptyExit', listener);
+      return () => ipcRenderer.removeListener('terminal:ptyExit', listener);
+    },
     run: (
       command: string,
       cwd?: string,
@@ -230,6 +313,14 @@ const api = {
     ): Promise<string> =>
       ipcRenderer.invoke('agent:execTool', { name, args }),
     abort: (): Promise<void> => ipcRenderer.invoke('agent:abort'),
+    inlineEdit: (req: InlineEditRequest): Promise<InlineEditResult> =>
+      ipcRenderer.invoke('agent:inlineEdit', req),
+    abortInlineEdit: (): Promise<void> =>
+      ipcRenderer.invoke('agent:abortInlineEdit'),
+    inlineComplete: (req: InlineCompleteRequest): Promise<InlineCompleteResult> =>
+      ipcRenderer.invoke('agent:inlineComplete', req),
+    abortInlineComplete: (): Promise<void> =>
+      ipcRenderer.invoke('agent:abortInlineComplete'),
     respondApproval: (
       id: string,
       approved: boolean,
@@ -321,6 +412,71 @@ const api = {
         callback(maximized);
       ipcRenderer.on('window:maximized', listener);
       return () => ipcRenderer.removeListener('window:maximized', listener);
+    },
+    onBeforeClose: (callback: () => void): (() => void) => {
+      const listener = () => callback();
+      ipcRenderer.on('window:beforeClose', listener);
+      return () => ipcRenderer.removeListener('window:beforeClose', listener);
+    },
+    ackBeforeClose: (): void => {
+      ipcRenderer.send('window:closeGuardAck');
+    },
+    confirmClose: (): void => {
+      ipcRenderer.send('window:confirmClose');
+    },
+    cancelClose: (): void => {
+      ipcRenderer.send('window:cancelClose');
+    },
+  },
+  lsp: {
+    status: (): Promise<LspServerStatus[]> => ipcRenderer.invoke('lsp:status'),
+    restart: (languageId: LspLanguageId): Promise<LspServerStatus[]> =>
+      ipcRenderer.invoke('lsp:restart', languageId),
+    didOpen: (payload: {
+      path: string;
+      languageId: LspLanguageId;
+      text: string;
+    }): Promise<void> => ipcRenderer.invoke('lsp:didOpen', payload),
+    didChange: (payload: {
+      path: string;
+      languageId: LspLanguageId;
+      text: string;
+    }): Promise<void> => ipcRenderer.invoke('lsp:didChange', payload),
+    didSave: (payload: { path: string; text?: string }): Promise<void> =>
+      ipcRenderer.invoke('lsp:didSave', payload),
+    didClose: (path: string): Promise<void> =>
+      ipcRenderer.invoke('lsp:didClose', path),
+    completion: (payload: {
+      path: string;
+      languageId: LspLanguageId;
+      position: LspPosition;
+    }): Promise<LspCompletionItem[]> =>
+      ipcRenderer.invoke('lsp:completion', payload),
+    hover: (payload: {
+      path: string;
+      languageId: LspLanguageId;
+      position: LspPosition;
+    }): Promise<LspHoverResult | null> => ipcRenderer.invoke('lsp:hover', payload),
+    definition: (payload: {
+      path: string;
+      languageId: LspLanguageId;
+      position: LspPosition;
+    }): Promise<LspLocation[]> => ipcRenderer.invoke('lsp:definition', payload),
+    onDiagnostics: (
+      callback: (ev: LspDiagnosticsEvent) => void,
+    ): (() => void) => {
+      const listener = (_event: unknown, ev: LspDiagnosticsEvent) =>
+        callback(ev);
+      ipcRenderer.on('lsp:diagnostics', listener);
+      return () => ipcRenderer.removeListener('lsp:diagnostics', listener);
+    },
+    onStatusChange: (
+      callback: (statuses: LspServerStatus[]) => void,
+    ): (() => void) => {
+      const listener = (_event: unknown, statuses: LspServerStatus[]) =>
+        callback(statuses);
+      ipcRenderer.on('lsp:statusChanged', listener);
+      return () => ipcRenderer.removeListener('lsp:statusChanged', listener);
     },
   },
   setTheme: (theme: 'light' | 'dark'): void => {

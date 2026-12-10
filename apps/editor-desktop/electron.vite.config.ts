@@ -6,7 +6,11 @@ const root = process.cwd();
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin()],
+    plugins: [
+      externalizeDepsPlugin({
+        exclude: ['@repo/editor-agent', '@repo/agent-orchestrator'],
+      }),
+    ],
   },
   preload: {
     plugins: [externalizeDepsPlugin()],

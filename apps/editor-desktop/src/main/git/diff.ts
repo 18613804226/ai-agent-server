@@ -20,6 +20,7 @@ import {
   validatePaths,
   workspacePathToAbs,
 } from './core.js';
+import { gitStatus } from './status.js';
 
 function addedFilePatch(repoRoot: string, gitPath: string): string {
   const abs = resolve(repoRoot, gitPath);
@@ -307,4 +308,88 @@ export async function gitFileHead(
     return { available: true, tracked: false };
   }
   return { available: true, tracked: true, content: head.text };
+}
+
+/** 汇总当前 Git 分支、工作区文件状态与统一 Diff，供聊天区 `@git` 上下文引用 */
+export async function gitContextSummary(
+  roots: string[],
+): Promise<{ ok: boolean; summary: string }> {
+  if (!roots.length) {
+    return { ok: false, summary: '尚未打开工作区文件夹。' };
+  }
+  const repoRoot = await repoRootFor(roots);
+  if (!repoRoot) {
+    return { ok: false, summary: '当前工作区不是 Git 仓库。' };
+  }
+
+  try {
+    const [statusRes, stagedRes, unstagedRes] = await Promise.all([
+      gitStatus(roots),
+      execGit(repoRoot, ['diff', '--cached', '--no-color'], {
+        maxBuffer: 5 * 1024 * 1024,
+      }).catch(() => ({ stdout: '' })),
+      execGit(repoRoot, ['diff', '--no-color'], {
+        maxBuffer: 5 * 1024 * 1024,
+      }).catch(() => ({ stdout: '' })),
+    ]);
+
+    const branchLine = statusRes.branch
+      ? `当前分支：${statusRes.branch}${
+          statusRes.ahead || statusRes.behind
+            ? `（ahead ${statusRes.ahead}, behind ${statusRes.behind}）`
+            : ''
+        }`
+      : '当前分支：（未知）';
+
+    const fileLines = statusRes.entries.slice(0, 80).map((e) => {
+      const scopeLabel = e.untracked
+        ? '未跟踪'
+        : e.staged && e.unstaged
+          ? '已暂存 + 工作区'
+          : e.staged
+            ? '已暂存'
+            : '未暂存';
+      return `- [${e.kind}] ${e.gitPath}（${scopeLabel}）`;
+    });
+    if (statusRes.entries.length > 80) {
+      fileLines.push(`- …其余 ${statusRes.entries.length - 80} 个文件已省略`);
+    }
+
+    const parts: string[] = [branchLine];
+    if (fileLines.length) {
+      parts.push(`变更文件（${statusRes.entries.length} 个）：\n${fileLines.join('\n')}`);
+    } else {
+      parts.push('当前工作区干净，没有未提交改动。');
+    }
+
+    const MAX_TOTAL_CHARS = 12_000;
+    const used = parts.join('\n\n').length;
+    let remaining = Math.max(1500, MAX_TOTAL_CHARS - used);
+
+    const stagedText = stagedRes.stdout.trim();
+    if (stagedText && remaining > 200) {
+      const slice =
+        stagedText.length > remaining
+          ? `${stagedText.slice(0, remaining)}\n…（暂存区 diff 已截断）`
+          : stagedText;
+      parts.push(`暂存区 Diff (git diff --cached)：\n${slice}`);
+      remaining -= slice.length;
+    }
+
+    const unstagedText = unstagedRes.stdout.trim();
+    if (unstagedText && remaining > 200) {
+      const slice =
+        unstagedText.length > remaining
+          ? `${unstagedText.slice(0, remaining)}\n…（工作区 diff 已截断）`
+          : unstagedText;
+      parts.push(`工作区 Diff (git diff)：\n${slice}`);
+    }
+
+    return { ok: true, summary: parts.join('\n\n') };
+  } catch (e: unknown) {
+    return {
+      ok: false,
+      summary: formatGitError(e, '获取 Git 上下文失败'),
+    };
+  }
 }

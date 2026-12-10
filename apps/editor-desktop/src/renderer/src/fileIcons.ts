@@ -53,6 +53,15 @@ const ICON_KINDS: Record<string, string> = {
   yml: 'yaml',
   xml: 'xml',
   toml: 'toml',
+  png: 'image',
+  jpg: 'image',
+  jpeg: 'image',
+  gif: 'image',
+  webp: 'image',
+  bmp: 'image',
+  ico: 'image',
+  avif: 'image',
+  svg: 'image',
 };
 
 /** 图标类型 → 显示文本 */
@@ -81,6 +90,7 @@ const ICON_LABELS: Record<string, string> = {
   yaml: 'YML',
   xml: 'XML',
   toml: 'TOML',
+  image: 'IMG',
 };
 
 export function fileIconKind(path: string): string {
@@ -140,6 +150,16 @@ export function languageDisplayName(langId: string): string {
 /** 是否可通过内置浏览器直接预览的文件类型 */
 export function isBrowserPreviewableFile(path: string): boolean {
   return /\.(?:html?|svg)$/i.test(path.trim());
+}
+
+/** 是否为可内置预览的位图图片格式（SVG 保持可编辑文本 + 浏览器预览） */
+export function isImageFile(path: string): boolean {
+  return /\.(?:png|jpe?g|gif|webp|bmp|ico|avif)$/i.test(path.trim());
+}
+
+/** 是否为 Markdown 文档 */
+export function isMarkdownFile(path: string): boolean {
+  return /\.(?:md|mdx|markdown)$/i.test(path.trim());
 }
 
 /** 归一化聊天/步骤里的文件名或相对路径；非法标识（空白、URL、纯命令、目录）返回 null */

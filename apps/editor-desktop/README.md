@@ -79,13 +79,16 @@ OPENAI_API_KEY=xxx       # 通义千问 / 其它 OpenAI 兼容
 ```bash
 pnpm --filter @repo/editor-desktop build      # electron-vite build
 pnpm --filter @repo/editor-desktop typecheck  # node + web 两套 tsconfig
+pnpm --filter @repo/editor-desktop dist:dir   # 构建并打包免安装版到 release/win-unpacked
+pnpm --filter @repo/editor-desktop dist:win   # 构建并生成 Windows 安装包（electron-builder）
 ```
 
-产物在 `out/`：
+产物在 `out/` 与 `release/`：
 
 - `out/main/index.js`（ESM）
 - `out/preload/index.mjs`（`"type": "module"` 下 electron-vite 产出 ESM 预加载）
 - `out/renderer/`（Vite 打包的静态资源）
+- `release/win-unpacked/`（`dist:dir` 输出；原生模块 `node-pty` 通过 `electron-builder.yml` 的 `asarUnpack` 解包）
 
 > 主进程按 `.mjs` 指向预加载脚本，并关闭了 `sandbox`（ESM preload 需要）。
 
@@ -95,12 +98,17 @@ pnpm --filter @repo/editor-desktop typecheck  # node + web 两套 tsconfig
 renderer
   ├── ModeContext              # local | remote，持久化
   ├── AgentTransport           # LocalTransport(IPC) / RemoteTransport(SSE + tool RPC)
-  └── WorkspaceProvider        # LocalWorkspace(IPC)，两种模式共用
+  ├── WorkspaceProvider        # LocalWorkspace(IPC)，两种模式共用
+  ├── Editor + Diagnostics     # Monaco、inlineCompletion（Ghost Text）、diagnosticsStore（Problems）、symbols
+  └── Git / DB / xterm / LSP   # GitDiffEditor、DatabasePanel、Xterm 终端、monacoLsp
 
 main
   ├── LocalAgent               # AgentOrchestrator + createEditorAgent(openedFolder)
-  ├── ipc                      # agent:run/event/abort/execTool + workspace:*
-  └── model                    # OpenAI 兼容客户端（本地模式）
+  ├── agent/inline-*           # Ctrl+K 行内编辑与 Tab 幽灵补全
+  ├── format / search / lsp    # Prettier/gofmt 格式化、工作区检索替换、Python/Go/Java LSP 管理
+  ├── terminal-pty / database  # node-pty（ConPTY + 管道降级）交互式终端、SQLite/PG/MySQL 管理
+  ├── git / watcher / browser  # Git 操作与监听、工作区文件监听、内置预览与 MCP 管理
+  └── ipc                      # agent:* / workspace:* / git:* / terminal:* / lsp:* / db:*
 
 backend（云端模式）
   ├── AgentOrchestrator        # 跑循环，工具 handler 换成 proxy
@@ -115,7 +123,9 @@ backend（云端模式）
 
 `read_file` / `write_file` / `edit_file` / `apply_patch` / `delete_file` / `move_file` /
 `create_directory` / `list_dir` / `search_files` / `glob` / `run_terminal` /
-`http_request` / `git_status` / `git_diff` / `open_in_browser`
+`http_request` / `open_in_browser` / `git_status` / `git_diff` /
+`describe_database` / `query_database` / `execute_sql` / `verify_workspace` /
+`read_artifact` / `ask_user` / `todo_write`
 
 > `http_request` 等价 curl，用来调试接口：支持 method / headers / body，
 > 返回状态码、耗时、响应头和响应体（默认 30s 超时、结果截断）。
@@ -133,34 +143,53 @@ backend（云端模式）
 
 ## 功能
 
-- 左侧工作区文件树（本地 IPC），支持**多个文件夹**（VS Code 多根），目录可展开/折叠
-- 文件树下方 **Git 变更面板**：分支、暂存/未暂存/未跟踪分组，点文件展开只读 diff，刷新按钮 + 窗口聚焦自动刷新
-- 可添加/移除文件夹、清空工作区
-- 文件树右键菜单：新建文件/文件夹、重命名、删除、问 AI
-- 中间代码编辑器：Monaco，按扩展名语法高亮，**可手动编辑 + Ctrl+S 保存**
-- 底部终端面板：多标签、实时输出（长进程不卡）、↑/↓ 历史命令、Ctrl+C/■ 停止、链接可点击（单击内置浏览器、Ctrl+单击外部浏览器）、清屏、PowerShell/cmd/Git Bash 切换
-- 内置浏览器：顶栏「浏览器」打开预览（仅 localhost/127.0.0.1），AI 可一键打开
-- 快速打开文件（Ctrl+P）、侧栏开关（Ctrl+B）、设置（Ctrl+,）
-- 右侧 AI 对话，流式渲染 `thought` / `content` / `tool_call` / `tool_result`，支持 Markdown、图片输入（选择/粘贴/拖拽 + 点击放大）、消息复制
-- 输入框支持 `@` 引用工作区文件，发送时自动把文件内容带给 agent
-- 多会话：右侧任务标签栏，新建/切换/删除任务，消息/输入独立，持久化到 `chat-sessions.json`
-- 每轮结束后在消息里列出「已修改文件」（含 +N -N 与 View Diff），点击打开并排 diff（左旧右新 + hunk 逐块接受/拒绝）
-- diff 块审批：文件操作审批开启时，写/删/移动/批量补丁都只生成「待确认」，确认后一次性写入；同一轮内多次编辑同一文件会按顺序叠加。任一文件失败自动回滚已写入部分，并清除待确认标记
-- 二进制文件不支持 diff 审批删除（会直接拒绝，避免回滚时写空内容）
-- diff 审批模式下自动验证会关闭（改动还没落盘，验证旧内容没有意义），确认写入后再运行验证
-- 工具审批拆分：命令执行 / 文件操作 两个独立开关；命令执行同时覆盖 `http_request` 与 MCP 工具
-- 生成中可「停止」，会 abort 上游请求
+### AI 辅助编程
+- **行内 AI 编辑（Ctrl+K）**：在代码选区或光标处就地弹出指令浮层，流式生成行内 diff 预览，一键接受或拒绝
+- **AI Tab 灰色幽灵补全（Ghost Text）**：停止输入片刻后自动在光标后给出灰字续写建议，支持 `Tab` 接受、`Esc` 取消、LRU 缓存及设置开关
+- **项目规则注入与丰富 `@` 上下文**：自动读取工作区根目录的 `AGENTS.md` / `.cursorrules` 注入系统提示；输入框 `@` 支持引用工作区文件及 `@git`（当前改动）、`@terminal`（最近终端输出与报错）、`@db`（当前数据库结构）
+- **多会话管理与提问轮次导航**：右侧任务标签页支持新建/切换/删除，并配有历史会话管理抽屉（搜索/重命名/清理，持久化至 `chat-sessions.json`）；当消息轮次 ≥ 2 时在聊天区右侧显示提问刻度导航条，悬停预览 `#N / M` 摘要、点击平滑跳转
+- **流式对话与精准改动审批**：实时渲染 `thought` / `content` / `tool_call` / `tool_result`，支持 Markdown、图片输入（选择/粘贴/拖拽/点击放大）；按路径聚合本轮改动并支持并排/合并 diff 逐块接受或回滚（二次确认影响范围）
+- **工具审批与中断**：命令执行 / 文件操作独立审批开关（命令执行覆盖 `http_request` 与 MCP 工具）；生成中可随时「停止」或「暂停 / 继续」
+
+### 编辑器与代码智能
+- **Monaco 编辑器与偏好设置**：多语言语法高亮、代码缩略图、行号模式、自动保存及多项编辑器偏好集中管理
+- **多语言 LSP 智能**：除 Monaco 内置 TS/JS/JSON/CSS/HTML 外，提供通用 JSON-RPC LSP 客户端支持 Python / Go / Java（补全、悬停提示、跳转定义与诊断），可在「设置 → 语言服务 (LSP)」查看与重启
+- **问题汇总面板（Problems）与状态栏计数**：聚合 Monaco 内置与外部 LSP 诊断，状态栏左下角实时显示错误/警告数量，底部「问题」面板（`Ctrl+Shift+M`）支持级别筛选、搜索过滤与点击定位（切换时保活运行中的终端）
+- **文件内符号大纲跳转（Ctrl+Shift+O）**：零延迟提取当前文件的函数、类、接口、变量、CSS 选择器与 Markdown 标题，键盘方向键快速定位
+- **代码格式化与保存自动格式化**：支持 `Shift+Alt+F` 手动格式化（基于 Prettier + `.editorconfig`、`.go` 文件使用 `gofmt`，其余语言回退 Monaco 内置格式化），可在设置中开启「保存时自动格式化」
+- **命令面板与全局搜索替换**：支持文件快速打开（`Ctrl+P`）、命令面板（`Ctrl+Shift+P`）及跨文件全文搜索与正则/大小写/批量替换（`Ctrl+Shift+F` / `Ctrl+Shift+H`）
+
+### 工作区、预览与数据库
+- **多根工作区管理与外部变更监听**：左侧支持多文件夹（VS Code 多根）展开/折叠、右键新建/重命名/删除/问 AI；监听磁盘变更并提示外部修改冲突
+- **图片与 Markdown 预览**：内置图片查看器（缩放、适应窗口、尺寸与格式状态栏展示）；Markdown 支持源码 / 分屏 / 纯预览切换（`Ctrl+Shift+V`）
+- **内置浏览器预览**：支持在编辑器标签中预览 `localhost` / `127.0.0.1` 页面及本地 HTML / SVG 文件，AI 亦可一键打开
+- **数据库查询面板**：支持演示 SQLite 与 SQLite / PostgreSQL / MySQL 连接；集成 Monaco SQL 编辑器与表名/列名补全、默认只读开关、高危写语句二次确认、表结构外键 `FK` 标记与行数展示、结果表排序与 CSV 导出
+
+### Git、终端与体验工程
+- **完整 Git 源代码管理与行内 Gutter**：左侧 Git 面板与标签页支持分支切换/创建、暂存/撤销、提交/撤销上次提交、Stash、提交历史浏览、AI 自动生成 Commit Message，并在编辑器行号栏实时展示增删改高亮条
+- **真交互式终端（xterm.js + node-pty）**：多终端标签，Windows 下使用 ConPTY（异常时自动降级管道模式），支持交互式 CLI、ANSI 彩色输出与 `PowerShell` / `cmd` / `Git Bash` 切换，链接可直接单击/Ctrl+单击打开
+- **多主题皮肤与安全退出拦截**：支持深色/浅色模式及多套预设皮肤；关闭应用窗口或含未保存修改的标签页前拦截确认（保存 / 放弃 / 取消），防止误关丢稿
 
 ## 快捷键
 
 | 快捷键 | 功能 |
 |--------|------|
-| `Ctrl+S` | 保存当前文件 |
-| `` Ctrl+` `` | 显示 / 隐藏终端 |
-| `Ctrl+B` | 显示 / 隐藏侧栏 |
+| `Ctrl+K` | 行内 AI 编辑 / 生成代码 |
+| `Tab` | 接受 AI 灰色幽灵补全建议 |
+| `Ctrl+S` | 保存当前文件（支持开启保存时自动格式化） |
+| `Shift+Alt+F` | 格式化当前文档 |
 | `Ctrl+P` | 快速打开文件 |
+| `Ctrl+Shift+P` | 打开命令面板 |
+| `Ctrl+Shift+O` | 转到当前文件中的符号 |
+| `Ctrl+Shift+F` / `H` | 全局搜索 / 全局替换 |
+| `Ctrl+Shift+E` / `G` | 切换到资源管理器 / 源代码管理 |
+| `Ctrl+Shift+M` | 显示 / 隐藏问题汇总面板 |
+| `Ctrl+Shift+V` | 切换 Markdown 源码 / 分屏 / 预览模式 |
+| `` Ctrl+` `` | 显示 / 隐藏交互式终端 |
+| `Ctrl+B` | 显示 / 隐藏侧边栏 |
+| `Ctrl+W` / `Ctrl+Tab` | 关闭当前标签 / 切换标签页 |
 | `Ctrl+,` | 打开设置 |
-| `Esc` | 关闭弹窗 |
+| `Esc` | 关闭浮层 / 弹窗 / 取消幽灵补全 |
 
 ## 应用图标
 

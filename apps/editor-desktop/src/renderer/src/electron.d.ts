@@ -21,6 +21,30 @@ import type {
   GitStashListResult,
   GitStatusResult,
 } from '../../shared/git';
+import type {
+  WorkspaceReplaceOptions,
+  WorkspaceReplaceResult,
+  WorkspaceSearchOptions,
+  WorkspaceSearchResult,
+} from '../../shared/search';
+import type {
+  FormatDocumentRequest,
+  FormatDocumentResult,
+  InlineCompleteRequest,
+  InlineCompleteResult,
+  InlineEditRequest,
+  InlineEditResult,
+  ProjectRuleSummary,
+} from '../../shared/inline-edit';
+import type {
+  LspCompletionItem,
+  LspDiagnosticsEvent,
+  LspHoverResult,
+  LspLanguageId,
+  LspLocation,
+  LspPosition,
+  LspServerStatus,
+} from '../../shared/lsp';
 
 export {};
 
@@ -61,6 +85,10 @@ declare global {
         close(): Promise<void>;
         isMaximized(): Promise<boolean>;
         onMaximizedChange(cb: (maximized: boolean) => void): () => void;
+        onBeforeClose(cb: () => void): () => void;
+        ackBeforeClose(): void;
+        confirmClose(): void;
+        cancelClose(): void;
       };
       config: {
         get(): Promise<AppConfig>;
@@ -84,15 +112,26 @@ declare global {
           path: string,
         ): Promise<Array<{ name: string; path: string }>>;
         root(): Promise<string | null>;
+        projectRules(): Promise<ProjectRuleSummary[]>;
         tree(): Promise<{ root: string; nodes: unknown[] }>;
         read(path: string): Promise<{ path: string; content: string }>;
         fileUrl(path: string): Promise<{ url: string }>;
+        readImage(path: string): Promise<{
+          path: string;
+          dataUrl: string;
+          sizeBytes: number;
+          mime: string;
+        }>;
+        onChanged(cb: (payload: { paths: string[] }) => void): () => void;
         write(path: string, content: string): Promise<{ ok: boolean }>;
         createFile(path: string): Promise<{ ok: boolean }>;
         createDir(path: string): Promise<{ ok: boolean }>;
         delete(path: string): Promise<{ ok: boolean }>;
         rename(from: string, to: string): Promise<{ ok: boolean }>;
         clear(): Promise<{ ok: boolean }>;
+        search(opts: WorkspaceSearchOptions): Promise<WorkspaceSearchResult>;
+        replace(opts: WorkspaceReplaceOptions): Promise<WorkspaceReplaceResult>;
+        format(req: FormatDocumentRequest): Promise<FormatDocumentResult>;
       };
       git: {
         status(): Promise<GitStatusResult>;
@@ -151,9 +190,31 @@ declare global {
         }): Promise<GitActionResult>;
         stashDrop(ref: string): Promise<GitActionResult>;
         onChanged(cb: () => void): () => void;
+        contextSummary(): Promise<{ ok: boolean; summary: string }>;
       };
       terminal: {
         cwd(): Promise<string>;
+        recentOutput(): Promise<string>;
+        create(opts: {
+          id: string;
+          profile?: string;
+          cwd?: string;
+          cols?: number;
+          rows?: number;
+        }): Promise<{
+          ok: boolean;
+          pid: number;
+          backend: 'pty' | 'pipe';
+          cwd: string;
+          error?: string;
+        }>;
+        write(id: string, data: string): void;
+        resize(id: string, cols: number, rows: number): void;
+        dispose(id: string): Promise<boolean>;
+        onPtyData(cb: (ev: { id: string; data: string }) => void): () => void;
+        onPtyExit(
+          cb: (ev: { id: string; code: number | null }) => void,
+        ): () => void;
         run(
           command: string,
           cwd?: string,
@@ -190,6 +251,10 @@ declare global {
           args: Record<string, unknown>,
         ): Promise<string>;
         abort(): Promise<void>;
+        inlineEdit(req: InlineEditRequest): Promise<InlineEditResult>;
+        abortInlineEdit(): Promise<void>;
+        inlineComplete(req: InlineCompleteRequest): Promise<InlineCompleteResult>;
+        abortInlineComplete(): Promise<void>;
         respondApproval(id: string, approved: boolean): Promise<boolean>;
         respondClarification(id: string, answer: string): Promise<boolean>;
         undoAgent(): Promise<{ restored: string[]; failed: string[] }>;
@@ -242,6 +307,39 @@ declare global {
           bounds: { x: number; y: number; width: number; height: number },
         ): Promise<void>;
         close(id: number): Promise<void>;
+      };
+      lsp?: {
+        status(): Promise<LspServerStatus[]>;
+        restart(languageId: LspLanguageId): Promise<LspServerStatus[]>;
+        didOpen(payload: {
+          path: string;
+          languageId: LspLanguageId;
+          text: string;
+        }): Promise<void>;
+        didChange(payload: {
+          path: string;
+          languageId: LspLanguageId;
+          text: string;
+        }): Promise<void>;
+        didSave(payload: { path: string; text?: string }): Promise<void>;
+        didClose(path: string): Promise<void>;
+        completion(payload: {
+          path: string;
+          languageId: LspLanguageId;
+          position: LspPosition;
+        }): Promise<LspCompletionItem[]>;
+        hover(payload: {
+          path: string;
+          languageId: LspLanguageId;
+          position: LspPosition;
+        }): Promise<LspHoverResult | null>;
+        definition(payload: {
+          path: string;
+          languageId: LspLanguageId;
+          position: LspPosition;
+        }): Promise<LspLocation[]>;
+        onDiagnostics(cb: (ev: LspDiagnosticsEvent) => void): () => void;
+        onStatusChange(cb: (statuses: LspServerStatus[]) => void): () => void;
       };
     };
   }

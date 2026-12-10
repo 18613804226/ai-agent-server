@@ -3,6 +3,7 @@ import {
   workspaceSummary,
   type WorkspaceRootsInput,
 } from './tools.js';
+import { formatProjectRulesSection } from './rules.js';
 import type { AgentPromptContext } from '@repo/agent-orchestrator';
 
 export function buildEditorSystemPrompt(
@@ -15,6 +16,8 @@ export function buildEditorSystemPrompt(
   const rootList = roots
     .map((root) => `- ${root.name}: ${root.path}`)
     .join('\n');
+
+  const rulesBlock = formatProjectRulesSection(roots);
 
   const contextBlock = context?.activeFile
     ? `【当前编辑器上下文】
@@ -31,6 +34,9 @@ ${context.selection ? `当前选区：\n${context.selection}\n` : ''}${context.a
     rootList,
     '当前内容：',
     summary ?? workspaceSummary(roots),
+    rulesBlock
+      ? `\n【项目规则（来自工作区配置文件，请严格遵守）】\n${rulesBlock}`
+      : '',
     contextBlock ? `\n${contextBlock}` : '',
     '【路径规则】',
     '- 文件路径以工作区根名开头，例如 my-app/src/index.ts。',

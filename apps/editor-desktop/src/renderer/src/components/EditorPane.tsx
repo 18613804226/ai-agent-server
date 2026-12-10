@@ -10,13 +10,20 @@ import {
   CodeEditor,
   languageFor,
   type CodeEditorHandle,
+  type EditorRevealTarget,
   type EditorStatusInfo,
 } from './CodeEditor';
 import { DatabasePanel, type DatabaseStatusInfo } from './DatabasePanel';
 import { DiffView } from './DiffView';
 import { GitDiffEditor, type GitDiffEditorHandle } from './GitDiffEditor';
+import { ImageViewer, type ImageViewerStatus } from './ImageViewer';
+import { MarkdownPreview } from './MarkdownPreview';
+import { ProblemsPanel } from './ProblemsPanel';
 import { Terminal } from './Terminal';
 import { Welcome } from './Welcome';
+import type { ProblemCounts, ProblemItem } from '../lsp/diagnosticsStore';
+
+export type BottomPanelTab = 'terminal' | 'problems';
 import {
   changeTitle,
   countDiffLines,
@@ -27,10 +34,15 @@ import {
   fileIconLabel,
   fileName,
   isBrowserPreviewableFile,
+  isImageFile,
+  isMarkdownFile,
   languageDisplayName,
 } from '../fileIcons';
+
+export type MarkdownViewMode = 'source' | 'split' | 'preview';
 import type { FileChange } from '../mode/types';
 import type { GitFileDiffContent } from '../../../shared/git';
+import { isLspLanguage, type LspServerStatus } from '../../../shared/lsp';
 import type { EditorTab } from '../hooks/useAgentRun';
 
 function TabCloseIcon() {
@@ -121,6 +133,14 @@ export function EditorPane({
   streamingEditPath,
   tabContextMenu,
   terminalOpen,
+  bottomTab = 'terminal',
+  onChangeBottomTab,
+  problems = [],
+  problemCounts = { errors: 0, warnings: 0, total: 0 },
+  onOpenProblem,
+  onOpenProblemsPanel,
+  onOpenSymbolPicker,
+  onNotifyError,
   editorRef,
   gitDiffRef,
   onSelectTab,
@@ -157,6 +177,13 @@ export function EditorPane({
   gitBranch = null,
   onOpenGitView,
   onRetryOpenFile,
+  revealTarget = null,
+  mdViewMode = 'source',
+  onMdViewModeChange,
+  onReloadFromDisk,
+  onDismissDiskConflict,
+  lspStatuses = [],
+  onOpenLspSettings,
 }: {
   editorTabs: EditorTab[];
   activeFile: string;
@@ -170,6 +197,14 @@ export function EditorPane({
   streamingEditPath: string | null;
   tabContextMenu: { x: number; y: number; path: string } | null;
   terminalOpen: boolean;
+  bottomTab?: BottomPanelTab;
+  onChangeBottomTab?: (tab: BottomPanelTab) => void;
+  problems?: ProblemItem[];
+  problemCounts?: ProblemCounts;
+  onOpenProblem?: (path: string, line: number, column: number) => void;
+  onOpenProblemsPanel?: () => void;
+  onOpenSymbolPicker?: () => void;
+  onNotifyError?: (message: string) => void;
   editorRef: RefObject<CodeEditorHandle | null>;
   gitDiffRef: RefObject<GitDiffEditorHandle | null>;
   onSelectTab: (path: string) => void;
@@ -206,17 +241,47 @@ export function EditorPane({
   gitBranch?: string | null;
   onOpenGitView?: () => void;
   onRetryOpenFile?: (path: string) => void;
+  revealTarget?: EditorRevealTarget | null;
+  mdViewMode?: MarkdownViewMode;
+  onMdViewModeChange?: (mode: MarkdownViewMode) => void;
+  onReloadFromDisk?: (path: string) => void;
+  onDismissDiskConflict?: (path: string) => void;
+  lspStatuses?: LspServerStatus[];
+  onOpenLspSettings?: () => void;
 }) {
   const [terminalHeight, setTerminalHeight] = useState(
     () => Number(localStorage.getItem('editor_terminal_height')) || 240,
   );
+  const [terminalMounted, setTerminalMounted] = useState(false);
+
+  useEffect(() => {
+    if (!terminalOpen) {
+      setTerminalMounted(false);
+    } else if (bottomTab === 'terminal') {
+      setTerminalMounted(true);
+    }
+  }, [terminalOpen, bottomTab]);
   const [editorStatus, setEditorStatus] = useState<EditorStatusInfo | null>(
+    null,
+  );
+  const [imageStatus, setImageStatus] = useState<ImageViewerStatus | null>(
     null,
   );
   const [dbStatus, setDbStatus] = useState<DatabaseStatusInfo | null>(null);
   const editorMainRef = useRef<HTMLElement>(null);
   const tabsRef = useRef<HTMLDivElement>(null);
   const activeTab = editorTabs.find((tab) => tab.path === activeFile);
+  const showingFile =
+    Boolean(activeFile) &&
+    !browserTabActive &&
+    !databaseTabActive &&
+    !activeDiff &&
+    !activeGitDiff &&
+    !activeTab?.missingError;
+  const isActiveImage =
+    showingFile && (activeTab?.kind === 'image' || isImageFile(activeFile));
+  const isActiveMarkdown =
+    showingFile && !isActiveImage && isMarkdownFile(activeFile);
 
   const activeDiffTabLabel = (() => {
     if (!activeDiff) return '';
@@ -553,6 +618,33 @@ export function EditorPane({
             </div>
           ) : null}
         </div>
+        {isActiveMarkdown && onMdViewModeChange ? (
+          <div className="editor-tabbar-actions">
+            <div
+              className="md-mode-switch"
+              role="group"
+              aria-label="Markdown 视图模式"
+            >
+              {(
+                [
+                  ['source', '源码'],
+                  ['split', '分屏'],
+                  ['preview', '预览'],
+                ] as const
+              ).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  className={`md-mode-btn${mdViewMode === mode ? ' active' : ''}`}
+                  onClick={() => onMdViewModeChange(mode)}
+                  title={`切换到${label}模式 (Ctrl+Shift+V)`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
         {tabContextMenu ? (
           <div
             className="context-menu editor-tab-context-menu"
@@ -698,16 +790,104 @@ export function EditorPane({
                 </div>
               </div>
             ) : activeFile ? (
-              <CodeEditor
-                ref={editorRef}
-                path={activeFile}
-                value={fileContent}
-                gitHeadContent={activeFileGitHead}
-                onChange={onEditorChange}
-                onAskAI={onAskAI}
-                onOpenInBrowser={onOpenFileInBrowser}
-                onStatusChange={setEditorStatus}
-              />
+              <>
+                {activeTab?.diskConflictContent !== undefined && !isActiveImage ? (
+                  <div className="disk-conflict-banner" role="alert">
+                    <span className="disk-conflict-text">
+                      文件已在外部被修改，当前标签页有未保存内容。
+                    </span>
+                    <div className="disk-conflict-actions">
+                      <button
+                        type="button"
+                        className="disk-conflict-btn primary"
+                        onClick={() => onReloadFromDisk?.(activeFile)}
+                      >
+                        重新加载磁盘内容
+                      </button>
+                      <button
+                        type="button"
+                        className="disk-conflict-btn"
+                        onClick={() => onDismissDiskConflict?.(activeFile)}
+                      >
+                        保留当前编辑
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+                {isActiveImage ? (
+                  activeTab?.imageUrl ? (
+                    <ImageViewer
+                      path={activeFile}
+                      dataUrl={activeTab.imageUrl}
+                      sizeBytes={activeTab.imageSizeBytes}
+                      mime={activeTab.imageMime}
+                      onStatusChange={setImageStatus}
+                    />
+                  ) : (
+                    <div className="editor-missing">
+                      <div className="editor-missing-title">
+                        正在加载图片或图片暂不可用
+                      </div>
+                      <div className="editor-missing-path">{activeFile}</div>
+                      <div className="editor-missing-actions">
+                        {onRetryOpenFile ? (
+                          <button
+                            type="button"
+                            className="editor-missing-btn primary"
+                            onClick={() => onRetryOpenFile(activeFile)}
+                          >
+                            重新加载
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          className="editor-missing-btn"
+                          onClick={() => onRequestCloseTabs([activeFile])}
+                        >
+                          关闭标签
+                        </button>
+                      </div>
+                    </div>
+                  )
+                ) : isActiveMarkdown && mdViewMode === 'preview' ? (
+                  <MarkdownPreview content={fileContent} />
+                ) : isActiveMarkdown && mdViewMode === 'split' ? (
+                  <div className="md-split">
+                    <div className="md-split-pane md-split-editor">
+                      <CodeEditor
+                        ref={editorRef}
+                        path={activeFile}
+                        value={fileContent}
+                        gitHeadContent={activeFileGitHead}
+                        revealTarget={revealTarget}
+                        onChange={onEditorChange}
+                        onAskAI={onAskAI}
+                        onOpenInBrowser={onOpenFileInBrowser}
+                        onStatusChange={setEditorStatus}
+                        onOpenSymbolPicker={onOpenSymbolPicker}
+                        onNotifyError={onNotifyError}
+                      />
+                    </div>
+                    <div className="md-split-pane md-split-preview">
+                      <MarkdownPreview content={fileContent} />
+                    </div>
+                  </div>
+                ) : (
+                  <CodeEditor
+                    ref={editorRef}
+                    path={activeFile}
+                    value={fileContent}
+                    gitHeadContent={activeFileGitHead}
+                    revealTarget={revealTarget}
+                    onChange={onEditorChange}
+                    onAskAI={onAskAI}
+                    onOpenInBrowser={onOpenFileInBrowser}
+                    onStatusChange={setEditorStatus}
+                    onOpenSymbolPicker={onOpenSymbolPicker}
+                    onNotifyError={onNotifyError}
+                  />
+                )}
+              </>
             ) : (
               <Welcome onOpenDemo={onOpenDemoWorkspace} />
             )}
@@ -719,17 +899,122 @@ export function EditorPane({
           <div
             className="terminal-resize"
             onMouseDown={startTerminalResize}
-            title="拖拽调整终端高度"
+            title="拖拽调整底部面板高度"
           />
-          <Terminal
-            onClose={onCloseTerminal}
-            height={terminalHeight}
-            onOpenBrowser={onOpenBrowser}
-          />
+          <section className="bottom-panel" aria-label="底部面板">
+            <div className="bottom-panel-tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={bottomTab === 'terminal'}
+                className={`bottom-panel-tab${bottomTab === 'terminal' ? ' active' : ''}`}
+                onClick={() => onChangeBottomTab?.('terminal')}
+              >
+                终端
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={bottomTab === 'problems'}
+                className={`bottom-panel-tab${bottomTab === 'problems' ? ' active' : ''}`}
+                onClick={() => onChangeBottomTab?.('problems')}
+              >
+                <span>问题</span>
+                {problemCounts.total > 0 ? (
+                  <span
+                    className={`bottom-panel-badge${
+                      problemCounts.errors > 0
+                        ? ' has-errors'
+                        : problemCounts.warnings > 0
+                          ? ' has-warnings'
+                          : ''
+                    }`}
+                  >
+                    {problemCounts.total}
+                  </span>
+                ) : null}
+              </button>
+              <button
+                type="button"
+                className="bottom-panel-close"
+                title="关闭底部面板"
+                aria-label="关闭底部面板"
+                onClick={onCloseTerminal}
+              >
+                <TabCloseIcon />
+              </button>
+            </div>
+            {terminalMounted ? (
+              <div
+                className="bottom-panel-terminal-host"
+                style={{ display: bottomTab === 'terminal' ? 'flex' : 'none' }}
+              >
+                <Terminal
+                  onClose={onCloseTerminal}
+                  height={terminalHeight}
+                  onOpenBrowser={onOpenBrowser}
+                />
+              </div>
+            ) : null}
+            {bottomTab === 'problems' ? (
+              <ProblemsPanel
+                items={problems}
+                counts={problemCounts}
+                height={terminalHeight}
+                onOpenProblem={(path, line, col) =>
+                  onOpenProblem?.(path, line, col)
+                }
+              />
+            ) : null}
+          </section>
         </>
       ) : null}
       <footer className="editor-statusbar" aria-label="编辑器状态栏">
         <div className="editor-statusbar-left">
+          <button
+            type="button"
+            className={`editor-statusbar-btn statusbar-problems-btn${
+              problemCounts.errors > 0
+                ? ' has-errors'
+                : problemCounts.warnings > 0
+                  ? ' has-warnings'
+                  : ''
+            }`}
+            title="打开问题面板 (Ctrl+Shift+M)"
+            onClick={onOpenProblemsPanel}
+          >
+            <span className="statusbar-prob-item">
+              <svg
+                viewBox="0 0 16 16"
+                width="12"
+                height="12"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                aria-hidden="true"
+              >
+                <circle cx="8" cy="8" r="6" />
+                <path d="M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4" strokeLinecap="round" />
+              </svg>
+              <span>{problemCounts.errors}</span>
+            </span>
+            <span className="statusbar-prob-item">
+              <svg
+                viewBox="0 0 16 16"
+                width="12"
+                height="12"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M8 2.4 13.8 13.2H2.2z" />
+                <path d="M8 6.3v3.2M8 11.4v.2" strokeLinecap="round" />
+              </svg>
+              <span>{problemCounts.warnings}</span>
+            </span>
+          </button>
           {gitBranch ? (
             <button
               type="button"
@@ -758,13 +1043,36 @@ export function EditorPane({
           ) : null}
         </div>
         <div className="editor-statusbar-right">
-          {activeFile &&
-          !activeTab?.missingError &&
-          !activeDiff &&
-          !activeGitDiff &&
-          !browserTabActive &&
-          !databaseTabActive &&
-          editorStatus ? (
+          {isActiveImage && imageStatus ? (
+            <>
+              <span className="editor-statusbar-item">
+                {imageStatus.width} × {imageStatus.height}
+              </span>
+              <span className="editor-statusbar-item">
+                {imageStatus.fitMode
+                  ? '适应窗口'
+                  : `${Math.round(imageStatus.zoom * 100)}%`}
+              </span>
+              {imageStatus.mime ? (
+                <span className="editor-statusbar-item">
+                  {imageStatus.mime.replace('image/', '').toUpperCase()}
+                </span>
+              ) : null}
+            </>
+          ) : isActiveMarkdown && mdViewMode === 'preview' ? (
+            <>
+              <span className="editor-statusbar-item">UTF-8</span>
+              <span className="editor-statusbar-item">Markdown</span>
+              <span className="editor-statusbar-item">预览</span>
+            </>
+          ) : activeFile &&
+            !activeTab?.missingError &&
+            !activeDiff &&
+            !activeGitDiff &&
+            !browserTabActive &&
+            !databaseTabActive &&
+            !isActiveImage &&
+            editorStatus ? (
             <>
               <span className="editor-statusbar-item">
                 行 {editorStatus.line}, 列 {editorStatus.column}
@@ -773,6 +1081,40 @@ export function EditorPane({
               <span className="editor-statusbar-item">
                 {languageDisplayName(editorStatus.language)}
               </span>
+              {isLspLanguage(editorStatus.language)
+                ? (() => {
+                    const st = lspStatuses.find(
+                      (s) => s.languageId === editorStatus.language,
+                    );
+                    const stateText =
+                      st?.state === 'running'
+                        ? 'LSP: 就绪'
+                        : st?.state === 'starting'
+                          ? 'LSP: 启动中…'
+                          : st?.state === 'error'
+                            ? 'LSP: 异常'
+                            : st?.state === 'stopped'
+                              ? st.command
+                                ? 'LSP: 待命'
+                                : 'LSP: 已停用'
+                              : 'LSP: 未安装';
+                    const titleText =
+                      st?.error ||
+                      (st?.state === 'unavailable'
+                        ? `${st.name} 未安装（点击查看安装说明：${st.installHint}）`
+                        : `${st?.name ?? '语言服务'} · 点击管理`);
+                    return (
+                      <button
+                        type="button"
+                        className={`editor-statusbar-btn lsp-status-btn state-${st?.state ?? 'unavailable'}`}
+                        title={titleText}
+                        onClick={() => onOpenLspSettings?.()}
+                      >
+                        {stateText}
+                      </button>
+                    );
+                  })()
+                : null}
               <span className="editor-statusbar-item">
                 {editorStatus.insertSpaces
                   ? `空格: ${editorStatus.tabSize}`

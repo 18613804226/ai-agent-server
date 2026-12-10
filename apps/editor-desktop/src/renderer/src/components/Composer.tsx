@@ -6,10 +6,34 @@ import {
   type RefObject,
 } from 'react';
 import { ImageLightbox } from './ImageLightbox';
-import { MentionPicker } from './MentionPicker';
+import { MentionPicker, type MentionOption } from './MentionPicker';
 import { ModelSelect } from './ModelSelect';
+import type { ProjectRuleSummary } from '../../../shared/inline-edit';
 import type { AgentMode, AppConfig } from '../mode/types';
 import { extractMentions } from '../files';
+
+const CONTEXT_MENTIONS: MentionOption[] = [
+  {
+    value: 'git',
+    label: '@git',
+    description: '当前工作区 Git 状态与改动 Diff',
+    kind: 'context',
+  },
+  {
+    value: 'terminal',
+    label: '@terminal',
+    description: '最近终端命令输出与报错',
+    kind: 'context',
+  },
+  {
+    value: 'db',
+    label: '@db',
+    description: '当前活动数据库的表结构与字段',
+    kind: 'context',
+  },
+];
+
+const CONTEXT_VALUE_SET = new Set(['git', 'terminal', 'db']);
 
 /** 把图片文件读成 base64 data URL（用于多模态输入） */
 function readImageFiles(files: FileList | File[]): Promise<string[]> {
@@ -41,6 +65,7 @@ export function Composer({
   onStop,
   onPause,
   mentionFiles,
+  projectRules = [],
   config,
   mode,
   currentModel,
@@ -59,6 +84,7 @@ export function Composer({
   onStop: () => void;
   onPause: () => void;
   mentionFiles: string[];
+  projectRules?: ProjectRuleSummary[];
   config: AppConfig | null;
   mode: AgentMode;
   currentModel: string;
@@ -76,13 +102,22 @@ export function Composer({
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const mentionResults = useMemo(() => {
+  const mentionResults = useMemo<MentionOption[]>(() => {
     if (!mention) return [];
     const q = mention.query.toLowerCase();
-    const list = q
-      ? mentionFiles.filter((f) => f.toLowerCase().includes(q))
-      : mentionFiles;
-    return list.slice(0, 20);
+    const ctxMatches = CONTEXT_MENTIONS.filter(
+      (item) =>
+        !q ||
+        item.value.includes(q) ||
+        item.label.toLowerCase().includes(q) ||
+        (item.description?.toLowerCase().includes(q) ?? false),
+    );
+    const fileMatches: MentionOption[] = (
+      q
+        ? mentionFiles.filter((f) => f.toLowerCase().includes(q))
+        : mentionFiles
+    ).map((f) => ({ value: f, label: f, kind: 'file' }));
+    return [...ctxMatches, ...fileMatches].slice(0, 20);
   }, [mention, mentionFiles]);
 
   const mentions = extractMentions(input);
@@ -104,9 +139,9 @@ export function Composer({
     }
   };
 
-  const selectMention = (path: string) => {
+  const selectMention = (option: MentionOption) => {
     if (!mention) return;
-    const insert = `@${path} `;
+    const insert = `@${option.value} `;
     const start = mention.start;
     const end = start + 1 + mention.query.length;
     const next = input.slice(0, start) + insert + input.slice(end);
@@ -186,27 +221,48 @@ export function Composer({
             ))}
           </div>
         ) : null}
+        {projectRules.length > 0 ? (
+          <div className="composer-rules-row">
+            <span
+              className="composer-rules-badge"
+              title={projectRules
+                .map((r) => `${r.rootName}/${r.fileName}`)
+                .join('\n')}
+            >
+              规则:{' '}
+              {projectRules.length === 1
+                ? projectRules[0].fileName
+                : `${projectRules.length} 份 (${projectRules.map((r) => r.fileName).join(', ')})`}
+            </span>
+          </div>
+        ) : null}
         {mentions.length > 0 ? (
           <div className="mention-chips">
-            {mentions.map((path) => (
-              <span key={path} className="mention-chip">
-                <span>@{path}</span>
-                <button
-                  type="button"
-                  title="移除引用"
-                  onClick={() => removeMention(path)}
+            {mentions.map((path) => {
+              const isCtx = CONTEXT_VALUE_SET.has(path.toLowerCase());
+              return (
+                <span
+                  key={path}
+                  className={`mention-chip${isCtx ? ' is-context' : ''}`}
                 >
-                  ×
-                </button>
-              </span>
-            ))}
+                  <span>@{path}</span>
+                  <button
+                    type="button"
+                    title="移除引用"
+                    onClick={() => removeMention(path)}
+                  >
+                    ×
+                  </button>
+                </span>
+              );
+            })}
           </div>
         ) : null}
         <textarea
           ref={inputRef}
           className="composer-input"
           value={input}
-          placeholder="向 AI 发消息，@ 引用文件"
+          placeholder="向 AI 发消息，@ 引用文件或上下文"
           onChange={handleInputChange}
           onBlur={() => {
             // 失焦时关闭 @ 文件选择（延迟，避免点击选项时提前关闭）
