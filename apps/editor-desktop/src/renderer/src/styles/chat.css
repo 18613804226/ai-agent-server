@@ -1649,13 +1649,12 @@
   border: 1px solid var(--border-soft);
   border-radius: var(--r-lg);
   background: var(--tb-1b1d23);
-  transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
+  transition: border-color 0.15s, background 0.15s;
 }
 
 .composer:focus-within {
   border-color: var(--accent);
   background: var(--tb-1d2027);
-  box-shadow: 0 0 0 3px var(--focus-ring);
 }
 
 /* 图片输入预览 */

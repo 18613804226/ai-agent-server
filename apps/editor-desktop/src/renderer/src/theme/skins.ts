@@ -58,7 +58,7 @@ function varsFromPalette(p: Palette): Record<string, string> {
     '--surface-raised': p.elevated,
     '--bg-subtle': p.sunken,
     '--border-subtle': mix(p.border, 55),
-    '--focus-ring': mix(p.accent, 30),
+    '--focus-ring': mix(p.accent, 18),
     '--bg-topbar': p.bar,
     '--bg-mode-switch': p.bar,
     '--bg-tabbar': p.bar,
