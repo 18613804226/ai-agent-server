@@ -4,10 +4,63 @@ on:
   push:
     branches: [main] # 当你往 main 分支 push 代码时自动触发
     paths-ignore:
-      - 'packages/editor-agent/**'
+      - 'apps/editor-desktop/**'
+      - 'docs/**'
+      - '**/*.md'
+      - '.github/workflows/ci.yml'
+      - '.github/workflows/release-desktop.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-ecs
+  cancel-in-progress: false
 
 jobs:
+  verify:
+    name: Verify Server Build & Tests
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/ai-agent
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma Client
+        run: pnpm --filter @repo/server exec prisma generate
+
+      - name: Build packages & server
+        run: |
+          pnpm --filter @repo/agent-types run build
+          pnpm --filter @repo/agent-orchestrator run build
+          pnpm --filter @repo/agent-orchestrator-langgraph run build
+          pnpm --filter @repo/editor-agent run build
+          pnpm --filter @repo/general-agent run build
+          pnpm --filter @repo/server run build
+
+      - name: Run server & package tests
+        run: |
+          pnpm --filter @repo/agent-orchestrator run test
+          pnpm --filter @repo/agent-orchestrator-langgraph run test
+          pnpm --filter @repo/editor-agent run test
+          pnpm --filter @repo/general-agent run test
+          pnpm --filter @repo/server run test
+
   deploy:
+    name: Deploy to ECS
+    needs: verify
     runs-on: ubuntu-latest
 
     steps:

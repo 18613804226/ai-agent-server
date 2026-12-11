@@ -900,11 +900,27 @@ curl -I "<url>"
 
 - **构建是 CPU 密集型**：`pnpm install` + `tsc` + `prisma generate` 会跑满 2 核。如果部署时机器卡死，建议在 CI（ubuntu-latest）里构建并推送到镜像仓库，ECS 只 `docker pull`。
 - **Prisma 的 OpenSSL 告警**：构建时会出现 `Prisma failed to detect the libssl/openssl version ... Defaulting to "openssl-1.1.x"`。`node:24-slim` 里 node 自带 libssl3，Prisma 7 的 schema diff 走 WASM（`@prisma/prisma-schema-wasm`），引擎实际可用（`prisma db push` 已在生产验证跑通），这个告警无害；真报引擎错误时再在 Dockerfile 里加 `apt-get install -y --no-install-recommends openssl`（国内 apt 源慢，会拖构建，所以默认不加）。
-- **Node 版本**：基础镜像用 `node:24-slim`（Node 20 已于 2026-04 结束维护，不再有安全更新）。依赖都已声明支持 24：`@prisma/client` 7.10（`^20.19 || ^22.12 || >=24.0`）、`@nestjs/core` 12（`>=20`）、`vitest` 4（`^20 || ^22 || >=24`）。CI 里**没有 `setup-node`**（workflow 只做 checkout + SSH，Node 全在服务器/镜像里），所以不存在「CI 与镜像版本要一致」的问题。
+- **Node 版本**：基础镜像用 `node:24-slim`（Node 20 已于 2026-04 结束维护，不再有安全更新）。依赖都已声明支持 24：`@prisma/client` 7.10（`^20.19 || ^22.12 || >=24.0`）、`@nestjs/core` 12（`>=20`）、`vitest` 4（`^20 || ^22 || >=24`）；GitHub Actions CI/CD 同样统一使用 Node 24 + pnpm 9.15。
 - **镜像里的 pnpm 固定在 9**：pnpm 10 默认屏蔽所有 postinstall，要靠仓库根 `.npmrc` 的 `only-built-dependencies` 白名单放行，而 `.npmrc` 没有 COPY 进镜像 → `@prisma/engines` / `ffmpeg-static` 的二进制不会下载（`/opt/bin-assets` 会是空的，prod 树里也就没有 ffmpeg）。要升 pnpm 10，必须同时把 `.npmrc` 复制进镜像。
 - **运行时资源已在 compose 里限制**：postgres `0.8 核 / 512M`，backend `1.2 核 / 768M`，Node 堆 `--max-old-space-size=512`，postgres 参数已调小。
 - **加 swap**：`fallocate -l 1G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile`，避免内存尖峰直接触发 OOM。
 - **监控**：`docker stats` / `htop` 看是构建还是运行时吃 CPU；`docker logs -f ai-agent-backend` 看是否崩溃重启。
+
+### CI/CD 工作流
+
+仓库在 `.github/workflows/` 下配置了 3 条 GitHub Actions 流水线：
+
+| 工作流文件 | 触发条件 | 作用 |
+|------------|----------|------|
+| [ci.yml](.github/workflows/ci.yml) | Push（`main` / `feat/**`）、PR 到 `main`、手动触发 | 双 runner 验证：Ubuntu 上执行全部包与后端构建 / `oxlint` / Vitest 单测；Windows 上执行桌面端构建依赖、`typecheck` 与 `electron-vite build` |
+| [deploy.yml](.github/workflows/deploy.yml) | Push 到 `main`（忽略仅桌面/文档改动）、手动触发 | 先跑 `verify` 构建与单测门禁，通过后再通过 SSH（需配置 Secrets：`SERVER_HOST`、`SERVER_USER`、`SSH_PRIVATE_KEY`）更新阿里云 ECS、执行 `prisma db push` 并重启容器 |
+| [release-desktop.yml](.github/workflows/release-desktop.yml) | Tag 推送（`desktop-v*`）或手动触发 | Windows runner 上构建桌面端 `dist:win`（NSIS 安装包 + Portable 便携版），上传 Actions Artifact 14 天；Tag 触发或勾选 `publish_release` 时自动发布 GitHub Release |
+
+```bash
+# 示例：触发一次桌面端 GitHub Release 发布
+git tag desktop-v0.1.0
+git push origin desktop-v0.1.0
+```
 
 ## 路线图
 

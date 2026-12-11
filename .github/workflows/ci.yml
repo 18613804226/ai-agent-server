@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  push:
+    branches: [main, 'feat/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  packages-and-server:
+    name: Packages & Server (Build / Lint / Test)
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/ai-agent
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma Client
+        run: pnpm --filter @repo/server exec prisma generate
+
+      - name: Build packages & server
+        run: |
+          pnpm --filter @repo/agent-types run build
+          pnpm --filter @repo/agent-orchestrator run build
+          pnpm --filter @repo/agent-orchestrator-langgraph run build
+          pnpm --filter @repo/editor-agent run build
+          pnpm --filter @repo/general-agent run build
+          pnpm --filter @repo/server run build
+
+      - name: Lint workspace
+        run: pnpm run lint
+
+      - name: Run unit tests
+        run: pnpm run test
+
+  editor-desktop:
+    name: Editor Desktop (Typecheck & Build)
+    runs-on: windows-latest
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/ai-agent
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build shared packages
+        run: |
+          pnpm --filter @repo/agent-orchestrator run build
+          pnpm --filter @repo/agent-orchestrator-langgraph run build
+          pnpm --filter @repo/editor-agent run build
+
+      - name: Typecheck desktop app
+        run: pnpm --filter @repo/editor-desktop run typecheck
+
+      - name: Build desktop app
+        run: pnpm --filter @repo/editor-desktop run build

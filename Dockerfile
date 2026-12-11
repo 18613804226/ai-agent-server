@@ -36,6 +36,7 @@ RUN pnpm config set registry https://registry.npmmirror.com \
 #       但只装 server 的依赖子图（--filter @repo/server...），不会拉 electron/react。
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml ./
 COPY packages/agent-orchestrator/package.json ./packages/agent-orchestrator/package.json
+COPY packages/agent-orchestrator-langgraph/package.json ./packages/agent-orchestrator-langgraph/package.json
 COPY packages/agent-types/package.json ./packages/agent-types/package.json
 COPY packages/editor-agent/package.json ./packages/editor-agent/package.json
 COPY packages/general-agent/package.json ./packages/general-agent/package.json
@@ -67,6 +68,7 @@ RUN DATABASE_URL="$BUILD_DATABASE_URL" pnpm --filter @repo/server exec prisma ge
 #    顺序：agent-orchestrator → editor-agent / general-agent → server
 #    不用 `pnpm build`（turbo），因为桌面端源码不在镜像里，turbo 会去构建它。
 RUN pnpm --filter @repo/agent-orchestrator build \
+    && pnpm --filter @repo/agent-orchestrator-langgraph build \
     && pnpm --filter @repo/editor-agent build \
     && pnpm --filter @repo/general-agent build \
     && pnpm --filter @repo/server build
