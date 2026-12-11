@@ -26,7 +26,6 @@ extraResources:
 
 win:
   icon: resources/icon.ico
-  artifactName: '${productName}-${version}-${arch}.${ext}'
   target:
     - target: nsis
       arch:
@@ -36,9 +35,13 @@ win:
         - x64
 
 nsis:
+  artifactName: '${productName}-${version}-${arch}-Setup.${ext}'
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: DieTai Editor Desktop
+
+portable:
+  artifactName: '${productName}-${version}-${arch}-Portable.${ext}'

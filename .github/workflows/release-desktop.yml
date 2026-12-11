@@ -10,6 +10,16 @@ on:
         description: '是否在构建完成后创建 GitHub Release'
         required: false
         type: boolean
+        default: true
+      release_tag:
+        description: 'Release 标签名（如 desktop-v0.1.0；留空自动按 package.json 版本与构建号生成）'
+        required: false
+        type: string
+        default: ''
+      prerelease:
+        description: '是否标记为 Pre-release（预发布版）'
+        required: false
+        type: boolean
         default: false
 
 permissions:
@@ -78,10 +88,35 @@ jobs:
             apps/editor-desktop/release/*.exe
             apps/editor-desktop/release/*.blockmap
 
+      - name: Resolve release tag
+        id: release-meta
+        if: startsWith(github.ref, 'refs/tags/desktop-v') || inputs.publish_release == true
+        shell: bash
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          RAW_TAG="$(printf '%s' "$INPUT_RELEASE_TAG" | tr -d '\r')"
+          RAW_TAG="${RAW_TAG#"${RAW_TAG%%[![:space:]]*}"}"
+          RAW_TAG="${RAW_TAG%"${RAW_TAG##*[![:space:]]}"}"
+          if [[ "$GITHUB_REF" == refs/tags/desktop-v* ]]; then
+            TAG="$GITHUB_REF_NAME"
+          elif [[ -n "$RAW_TAG" ]]; then
+            TAG="$RAW_TAG"
+          else
+            PKG_VER="$(node -p "require('./apps/editor-desktop/package.json').version" | tr -d '\r')"
+            TAG="desktop-v${PKG_VER}-${GITHUB_RUN_NUMBER}"
+          fi
+          echo "tag_name=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release tag: ${TAG}"
+
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/desktop-v') || inputs.publish_release == true
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
+          tag_name: ${{ steps.release-meta.outputs.tag_name }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ steps.release-meta.outputs.tag_name }}
+          prerelease: ${{ inputs.prerelease == true }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
