@@ -1,0 +1,35 @@
+{
+  "name": "@repo/agent-orchestrator-langgraph",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "LangGraph StateGraph agent orchestrator implementing OrchestratorEngine",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "lint": "oxlint --type-aware src/"
+  },
+  "dependencies": {
+    "@langchain/core": "^1.5.4",
+    "@langchain/langgraph": "^1.7.8",
+    "@langchain/langgraph-checkpoint": "^1.2.3",
+    "@repo/agent-orchestrator": "workspace:*",
+    "openai": "^7.20.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "oxlint": "^1.58.0",
+    "oxlint-tsgolint": "^7.0.2001",
+    "typescript": "^6.0.2",
+    "vite-tsconfig-paths": "^5.1.4",
+    "vitest": "^4.1.2"
+  }
+}

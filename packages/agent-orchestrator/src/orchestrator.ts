@@ -35,12 +35,13 @@ import type {
   ContentGate,
   ContextStats,
   FileEdit,
+  OrchestratorEngine,
   RegisteredTool,
   TodoItem,
 } from './types.js';
 
 /** 默认触发澄清（向用户提问）的工具名 */
-const DEFAULT_CLARIFICATION_TOOL_NAMES = ['ask_user'];
+export const DEFAULT_CLARIFICATION_TOOL_NAMES = ['ask_user'];
 
 /**
  * 流式内容清洗：剥掉模型偶尔吐出的 XML 风格「伪工具」标签
@@ -159,7 +160,7 @@ export interface OrchestratorConfig {
 }
 
 /** 默认会触发自动验证的编辑类工具 */
-const DEFAULT_EDIT_TOOL_NAMES = [
+export const DEFAULT_EDIT_TOOL_NAMES = [
   'write_file',
   'edit_file',
   'apply_patch',
@@ -168,7 +169,7 @@ const DEFAULT_EDIT_TOOL_NAMES = [
 ];
 
 /** 验证结果回填前统一截断，避免长 lint 输出撑爆上下文 */
-function capVerdict(text: string, maxChars = 4000): string {
+export function capVerdict(text: string, maxChars = 4000): string {
   if (text.length <= maxChars) return text;
   return `${text.slice(0, maxChars)}\n…（验证输出已截断）`;
 }
@@ -179,7 +180,7 @@ function capVerdict(text: string, maxChars = 4000): string {
  * 只做编排，不碰持久化、RAG、文件系统；宿主通过 AgentEvent 消费结果，
  * 通过 ContentGate 注入「拒答守卫」这类场景逻辑。
  */
-export class AgentOrchestrator {
+export class AgentOrchestrator implements OrchestratorEngine {
   private readonly connectTimeoutMs: number;
   private readonly streamIdleTimeoutMs: number;
   private readonly lockAcquireTimeoutMs: number;
@@ -1005,7 +1006,7 @@ export class AgentOrchestrator {
  * 上游没报 reasoning_tokens 时的兜底：按思考 / 正文字符数把输出 token 分摊。
  * 纯思考或纯正文时分别返回全量 / 0，比例只用于「思考 293 + 正文 27」这类展示。
  */
-function splitTokensByChars(
+export function splitTokensByChars(
   total: number,
   thoughtChars: number,
   answerChars: number,
@@ -1019,7 +1020,7 @@ function splitTokensByChars(
  * 把 todo_write 工具的入参解析成规范清单：过滤空项、归一化状态。
  * 编排器不持久化清单，只透传给宿主渲染。
  */
-function parseTodoList(args: Record<string, unknown>): TodoItem[] {
+export function parseTodoList(args: Record<string, unknown>): TodoItem[] {
   const list = Array.isArray(args.todos) ? (args.todos as any[]) : [];
   const items: TodoItem[] = [];
   for (const item of list) {
@@ -1042,7 +1043,7 @@ function parseTodoList(args: Record<string, unknown>): TodoItem[] {
  * 注意：这里只做「意图解析」，不读文件系统——before/after 由工具在执行时自己产出，
  * 编排器不关心文件内容，保持编排层与持久化层解耦。
  */
-function parseFileEdit(
+export function parseFileEdit(
   toolName: string,
   args: Record<string, unknown>,
 ): FileEdit | undefined {

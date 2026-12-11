@@ -3,7 +3,10 @@ import {
   loadModelCascadeConfig,
   providerForModel,
   SimpleLock,
+  type OrchestratorConfig,
+  type OrchestratorEngine,
 } from '@repo/agent-orchestrator';
+import { LangGraphOrchestrator } from '@repo/agent-orchestrator-langgraph';
 import { ModelClients } from './model-clients.js';
 
 function envMs(name: string, fallback: number): number {
@@ -19,8 +22,11 @@ function envInt(name: string, fallback: number): number {
   return Number.isFinite(value) ? value : fallback;
 }
 
-/** 用给定的客户端集构造一个编排器实例 */
-export function createOrchestrator(clients: ModelClients): AgentOrchestrator {
+/** 构造双引擎共用的编排配置（共享智谱免费层并发锁） */
+export function buildSharedOrchestratorConfig(
+  clients: ModelClients,
+  zhipuLock = new SimpleLock(),
+): OrchestratorConfig {
   const modelConfig = loadModelCascadeConfig();
   // 只有首选本身是 ModelScope 模型时，缺 Token 才摘掉它；
   // 走主网关（OPENAI_BASE_URL）的首选不能被这段逻辑误伤。
@@ -31,7 +37,8 @@ export function createOrchestrator(clients: ModelClients): AgentOrchestrator {
   ) {
     modelConfig.priorityModel = '';
   }
-  return new AgentOrchestrator({
+
+  return {
     getClient: (provider) => clients.getClient(provider),
     modelConfig,
     showRoutingThought: process.env.CHAT_SHOW_ROUTING_THOUGHT !== 'false',
@@ -39,7 +46,7 @@ export function createOrchestrator(clients: ModelClients): AgentOrchestrator {
       0,
       Number(process.env.CHAT_RATE_LIMIT_RETRIES ?? '2'),
     ),
-    zhipuLock: new SimpleLock(),
+    zhipuLock,
     // 模型空响应时自动追问，避免多步任务半路停住
     emptyRetryLimit: 2,
     // 策略层：所有“可能永远不返回”的边界都要有超时
@@ -68,5 +75,29 @@ export function createOrchestrator(clients: ModelClients): AgentOrchestrator {
         800,
       ),
     },
+  };
+}
+
+/** 构造 LangGraph 状态图编排器（供默认切换或云端客户端显式指定） */
+export function createLangGraphOrchestrator(
+  clients: ModelClients,
+  zhipuLock?: SimpleLock,
+): LangGraphOrchestrator {
+  const checkpointFile = process.env.AGENT_CHECKPOINT_FILE?.trim();
+  return new LangGraphOrchestrator({
+    ...buildSharedOrchestratorConfig(clients, zhipuLock),
+    defaultMultiRole: process.env.AGENT_LANGGRAPH_MULTI_ROLE === 'true',
+    ...(checkpointFile ? { checkpointFilePath: checkpointFile } : {}),
   });
+}
+
+/** 用给定的客户端集构造编排器实例；设置 AGENT_ENGINE=langgraph 时启用 LangGraph 状态图引擎 */
+export function createOrchestrator(
+  clients: ModelClients,
+  zhipuLock?: SimpleLock,
+): OrchestratorEngine {
+  if ((process.env.AGENT_ENGINE ?? '').trim().toLowerCase() === 'langgraph') {
+    return createLangGraphOrchestrator(clients, zhipuLock);
+  }
+  return new AgentOrchestrator(buildSharedOrchestratorConfig(clients, zhipuLock));
 }

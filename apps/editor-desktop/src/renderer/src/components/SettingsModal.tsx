@@ -10,6 +10,7 @@ import { AppearanceSettings } from './AppearanceSettings';
 import { EditorSettingsPanel } from './EditorSettingsPanel';
 import { LspSettings } from './LspSettings';
 import { McpSettings } from './McpSettings';
+import { AgentEngineSettings } from './AgentEngineSettings';
 import { DEFAULT_MODEL_ID } from '../../../shared/providers';
 import './SettingsModal.css';
 
@@ -17,6 +18,7 @@ export type SettingsTab =
   | 'appearance'
   | 'editor'
   | 'providers'
+  | 'agent'
   | 'approval'
   | 'mcp'
   | 'lsp'
@@ -27,6 +29,7 @@ const VALID_TABS: ReadonlySet<SettingsTab> = new Set([
   'appearance',
   'editor',
   'providers',
+  'agent',
   'approval',
   'mcp',
   'lsp',
@@ -157,6 +160,27 @@ function LspIcon() {
   );
 }
 
+function AgentEngineIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="15"
+      height="15"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.45"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="3.5" cy="8" r="1.5" />
+      <circle cx="12.5" cy="4" r="1.5" />
+      <circle cx="12.5" cy="12" r="1.5" />
+      <path d="M5 7.5 11 4.5M5 8.5l6 3" />
+    </svg>
+  );
+}
+
 function DatabaseIcon() {
   return (
     <svg
@@ -237,10 +261,15 @@ export function SettingsModal({
       JSON.stringify(config.lspServers ?? []),
     [draft.lspServers, config.lspServers],
   );
-  const dirty = providersDirty || approvalDirty || mcpDirty || lspDirty;
+  const engineDirty =
+    (draft.agentEngine ?? 'custom') !== (config.agentEngine ?? 'custom') ||
+    Boolean(draft.langGraphMultiRole) !== Boolean(config.langGraphMultiRole);
+  const dirty =
+    providersDirty || approvalDirty || mcpDirty || lspDirty || engineDirty;
 
   const dirtyLabels = [
     providersDirty ? '模型提供商' : '',
+    engineDirty ? 'Agent 引擎' : '',
     approvalDirty ? '工具审批' : '',
     mcpDirty ? 'MCP 服务器' : '',
     lspDirty ? '语言服务' : '',
@@ -261,6 +290,12 @@ export function SettingsModal({
       icon: <ProvidersIcon />,
       dirty: providersDirty,
       count: draft.providers.length,
+    },
+    {
+      id: 'agent',
+      label: 'Agent 引擎',
+      icon: <AgentEngineIcon />,
+      dirty: engineDirty,
     },
     {
       id: 'approval',
@@ -540,6 +575,19 @@ export function SettingsModal({
               <LspSettings
                 servers={draft.lspServers ?? []}
                 onChange={(lspServers) => setDraft((d) => ({ ...d, lspServers }))}
+              />
+            ) : null}
+
+            {activeTab === 'agent' ? (
+              <AgentEngineSettings
+                agentEngine={draft.agentEngine ?? 'custom'}
+                langGraphMultiRole={Boolean(draft.langGraphMultiRole)}
+                onChangeEngine={(agentEngine) =>
+                  setDraft((d) => ({ ...d, agentEngine }))
+                }
+                onChangeMultiRole={(langGraphMultiRole) =>
+                  setDraft((d) => ({ ...d, langGraphMultiRole }))
+                }
               />
             ) : null}
 

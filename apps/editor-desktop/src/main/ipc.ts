@@ -825,6 +825,7 @@ export function registerIpc(): void {
           selection?: string;
         };
         images?: string[];
+        sessionId?: string;
       },
     ) => {
     controller?.abort();
@@ -842,6 +843,7 @@ export function registerIpc(): void {
         payload.history,
         payload.context,
         payload.images,
+        payload.sessionId,
       )) {
         if (event.sender.isDestroyed()) break;
         event.sender.send('agent:event', ev);
@@ -858,6 +860,55 @@ export function registerIpc(): void {
       if (controller?.signal === signal) controller = null;
       gitWatcher.trigger();
     }
+    },
+  );
+
+  ipcMain.handle(
+    'agent:graphHistory',
+    async (_event, threadId: string) => {
+      return await getAgent().getGraphHistory(threadId);
+    },
+  );
+
+  ipcMain.handle(
+    'agent:timeTravel',
+    async (
+      event,
+      payload: {
+        threadId: string;
+        checkpointId: string;
+        overridePrompt?: string;
+      },
+    ) => {
+      controller?.abort();
+      controller = new AbortController();
+      const signal = controller.signal;
+      const agent = getAgent();
+      agent.setEventSink((ev) => {
+        if (!event.sender.isDestroyed()) event.sender.send('agent:event', ev);
+      });
+      try {
+        for await (const ev of agent.replayFromCheckpoint(
+          payload.threadId,
+          payload.checkpointId,
+          payload.overridePrompt,
+          signal,
+        )) {
+          if (event.sender.isDestroyed()) break;
+          event.sender.send('agent:event', ev);
+        }
+      } catch (err: any) {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send('agent:event', {
+            type: 'error',
+            content: err?.message || String(err),
+          });
+        }
+      } finally {
+        agent.setEventSink(null);
+        if (controller?.signal === signal) controller = null;
+        gitWatcher.trigger();
+      }
     },
   );
 

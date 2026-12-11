@@ -413,6 +413,8 @@ export function App() {
     pauseRun,
     cancelRun,
     resumeRun,
+    loadGraphHistory,
+    timeTravel,
     respondApproval,
     respondClarification,
     resolvePendingChanges,
@@ -420,6 +422,7 @@ export function App() {
   } = useAgentRun({
     backend,
     mode,
+    sessionId: activeSession.id,
     session: activeSession,
     updateSession,
     activeFile,
@@ -2518,11 +2521,18 @@ export function App() {
           modelOptions={modelOptions}
           chatRef={chatRef}
           inputRef={inputRef}
-          onSend={() => void send(currentModel)}
+          onSend={() =>
+            void send(currentModel, {
+              engine: config?.agentEngine,
+              multiRole: config?.langGraphMultiRole,
+            })
+          }
           onStop={stop}
           onPause={() => void pauseRun()}
           onResume={() => void resumeRun()}
           onCancel={() => void cancelRun()}
+          onLoadGraphHistory={loadGraphHistory}
+          onTimeTravel={(cpId, prompt) => void timeTravel(cpId, prompt)}
           onUndo={() => {
             const net = aggregateChanges(changes).map((item) => item.change);
             if (!net.length) return;

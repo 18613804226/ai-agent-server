@@ -1,4 +1,5 @@
 import {
+  Inject,
   Injectable,
   NotFoundException,
   BadRequestException,
@@ -17,6 +18,7 @@ import {
   resolveModelCandidates,
   zhipuChatSamplingParam,
   type ContentGate,
+  type OrchestratorEngine,
   type RegisteredTool,
 } from '@repo/agent-orchestrator';
 import {
@@ -132,7 +134,7 @@ export class ChatService {
   /** 语音：TTS + ASR（视频附件转写需要） */
   private readonly speechService: SpeechService;
   /** 共享编排器：模型级联 + 工具循环 */
-  private readonly orchestrator: AgentOrchestrator;
+  private readonly orchestrator: OrchestratorEngine;
   /** 图片上传/压缩/安全校验/孤儿清扫 */
   private readonly imageService: ImageService;
   /** 本 agent 注册的工具集（与 general agent 共用同一份实现） */
@@ -144,7 +146,9 @@ export class ChatService {
     private prisma: PrismaService,
     private vectorService: VectorService,
     /** 全进程共享的编排器（由 AgentModule 提供）；测试模块未提供时用默认环境配置 */
-    @Optional() orchestrator?: AgentOrchestrator,
+    @Optional()
+    @Inject(AgentOrchestrator)
+    orchestrator?: OrchestratorEngine,
     /** 图片服务（由 ChatModule 提供）；测试可不传，用默认实例 */
     @Optional() imageService?: ImageService,
     /** 附件服务（由 ChatModule 提供）；测试可不传，用默认实例 */

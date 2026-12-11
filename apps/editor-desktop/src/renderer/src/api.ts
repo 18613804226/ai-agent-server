@@ -3,7 +3,12 @@
  * 后端已开 CORS（origin: '*'），渲染进程直接 fetch 即可。
  */
 import { CLOUD_BACKEND_URL } from './cloud';
-import type { RunStateInfo, TodoItem } from './mode/types';
+import type {
+  AgentEngine,
+  GraphCheckpointSummary,
+  RunStateInfo,
+  TodoItem,
+} from './mode/types';
 
 const backendUrl = CLOUD_BACKEND_URL.replace(/\/+$/, '');
 
@@ -118,54 +123,12 @@ export async function streamChat(
   }
 }
 
-/**
- * 云端模式：后端编排，工具在本地执行。
- * 收到 tool_request 时回调 execTool，再把结果 POST 回后端。
- */
-export async function streamChatWithTools(
+async function consumeToolStream(
+  res: Response,
   sessionId: string,
-  query: string,
   onEvent: (ev: ServerEvent) => void,
   execTool: (name: string, args: Record<string, unknown>) => Promise<string>,
-  options: {
-    signal?: AbortSignal;
-    model?: string;
-    workspaceRoots?: string[];
-    workspaceSummary?: string;
-    context?: {
-      activeFile?: string;
-      activeContent?: string;
-      selection?: string;
-    };
-    resume?: boolean;
-    /** 本轮附带的图片（base64 data URL） */
-    images?: string[];
-  } = {},
 ): Promise<void> {
-  const res = await fetch(
-    `${backendUrl}/agent/editor/session/${sessionId}/stream`,
-    {
-      method: 'POST',
-      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        query,
-        localTools: true,
-        ...(options.model ? { model: options.model } : {}),
-        ...(options.workspaceRoots?.length
-          ? { workspaceRoots: options.workspaceRoots }
-          : {}),
-        ...(options.workspaceSummary
-          ? { workspaceSummary: options.workspaceSummary }
-          : {}),
-        ...(options.context
-          ? { context: options.context }
-          : {}),
-        ...(options.resume ? { resume: true } : {}),
-        ...(options.images?.length ? { images: options.images } : {}),
-      }),
-      signal: options.signal,
-    },
-  );
   if (!res.ok || !res.body) {
     throw new Error(`请求失败：HTTP ${res.status}`);
   }
@@ -207,6 +170,121 @@ export async function streamChatWithTools(
       }
     }
   }
+}
+
+/**
+ * 云端模式：后端编排，工具在本地执行。
+ * 收到 tool_request 时回调 execTool，再把结果 POST 回后端。
+ */
+export async function streamChatWithTools(
+  sessionId: string,
+  query: string,
+  onEvent: (ev: ServerEvent) => void,
+  execTool: (name: string, args: Record<string, unknown>) => Promise<string>,
+  options: {
+    signal?: AbortSignal;
+    model?: string;
+    workspaceRoots?: string[];
+    workspaceSummary?: string;
+    context?: {
+      activeFile?: string;
+      activeContent?: string;
+      selection?: string;
+    };
+    resume?: boolean;
+    /** 本轮附带的图片（base64 data URL） */
+    images?: string[];
+    /** 引擎选择 */
+    engine?: AgentEngine;
+    /** LangGraph 多角色开关 */
+    multiRole?: boolean;
+  } = {},
+): Promise<void> {
+  const res = await fetch(
+    `${backendUrl}/agent/editor/session/${sessionId}/stream`,
+    {
+      method: 'POST',
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        query,
+        localTools: true,
+        ...(options.model ? { model: options.model } : {}),
+        ...(options.workspaceRoots?.length
+          ? { workspaceRoots: options.workspaceRoots }
+          : {}),
+        ...(options.workspaceSummary
+          ? { workspaceSummary: options.workspaceSummary }
+          : {}),
+        ...(options.context
+          ? { context: options.context }
+          : {}),
+        ...(options.resume ? { resume: true } : {}),
+        ...(options.images?.length ? { images: options.images } : {}),
+        ...(options.engine ? { engine: options.engine } : {}),
+        ...(options.multiRole !== undefined
+          ? { multiRole: options.multiRole }
+          : {}),
+      }),
+      signal: options.signal,
+    },
+  );
+  await consumeToolStream(res, sessionId, onEvent, execTool);
+}
+
+/** 云端模式：读取 LangGraph 节点检查点历史 */
+export async function getRemoteGraphHistory(
+  sessionId: string,
+): Promise<GraphCheckpointSummary[]> {
+  const res = await fetch(
+    `${backendUrl}/agent/editor/session/${sessionId}/graph-history`,
+    { headers: authHeaders() },
+  );
+  if (res.status === 404) {
+    throw new Error('云端服务尚未部署 LangGraph 轨迹接口，请更新并重启服务端');
+  }
+  if (!res.ok) {
+    throw new Error(`查询云端检查点失败：HTTP ${res.status}`);
+  }
+  return (await res.json()) as GraphCheckpointSummary[];
+}
+
+/** 云端模式：从指定 LangGraph 检查点分叉重跑并流式回传工具代理请求 */
+export async function streamTimeTravelWithTools(
+  sessionId: string,
+  checkpointId: string,
+  overridePrompt: string | undefined,
+  onEvent: (ev: ServerEvent) => void,
+  execTool: (name: string, args: Record<string, unknown>) => Promise<string>,
+  options: {
+    signal?: AbortSignal;
+    model?: string;
+    workspaceRoots?: string[];
+    multiRole?: boolean;
+  } = {},
+): Promise<void> {
+  const res = await fetch(
+    `${backendUrl}/agent/editor/session/${sessionId}/time-travel`,
+    {
+      method: 'POST',
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        checkpointId,
+        localTools: true,
+        ...(overridePrompt?.trim()
+          ? { overridePrompt: overridePrompt.trim() }
+          : {}),
+        ...(options.model ? { model: options.model } : {}),
+        ...(options.workspaceRoots?.length
+          ? { workspaceRoots: options.workspaceRoots }
+          : {}),
+        ...(options.multiRole !== undefined
+          ? { multiRole: options.multiRole }
+          : {}),
+      }),
+      signal: options.signal,
+    },
+  );
+  await consumeToolStream(res, sessionId, onEvent, execTool);
 }
 
 export async function fetchWorkspaceTree(): Promise<{

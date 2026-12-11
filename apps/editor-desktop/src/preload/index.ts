@@ -43,6 +43,7 @@ import type {
   LspPosition,
   LspServerStatus,
 } from '../shared/lsp.js';
+import type { GraphCheckpointSummary } from '../shared/langgraph.js';
 import type { DatabaseSchema } from '@repo/editor-agent';
 
 interface AgentFileChange {
@@ -305,8 +306,15 @@ const api = {
         selection?: string;
       },
       images?: string[],
+      sessionId?: string,
     ): Promise<void> =>
-      ipcRenderer.invoke('agent:run', { query, history, context, images }),
+      ipcRenderer.invoke('agent:run', {
+        query,
+        history,
+        context,
+        images,
+        sessionId,
+      }),
     execTool: (
       name: string,
       args: Record<string, unknown>,
@@ -339,6 +347,13 @@ const api = {
     pause: (): Promise<RunStateInfo> => ipcRenderer.invoke('agent:pause'),
     cancel: (): Promise<RunStateInfo> => ipcRenderer.invoke('agent:cancel'),
     resume: (): Promise<RunStateInfo> => ipcRenderer.invoke('agent:resume'),
+    graphHistory: (threadId: string): Promise<GraphCheckpointSummary[]> =>
+      ipcRenderer.invoke('agent:graphHistory', threadId),
+    timeTravel: (payload: {
+      threadId: string;
+      checkpointId: string;
+      overridePrompt?: string;
+    }): Promise<void> => ipcRenderer.invoke('agent:timeTravel', payload),
     onEvent: (callback: (ev: AgentEvent) => void): (() => void) => {
       const listener = (_event: unknown, ev: AgentEvent) => callback(ev);
       ipcRenderer.on('agent:event', listener);

@@ -283,3 +283,78 @@
 .modal.settings-modal .mcp-status-text {
   margin-right: auto;
 }
+
+/* ---------- Agent 引擎选择卡片 ---------- */
+.engine-cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.engine-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-elevated);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.engine-card:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+
+.engine-card.active {
+  border-color: var(--accent);
+  background: var(--bg-active);
+}
+
+.engine-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.engine-card-head strong {
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.engine-card-badge {
+  flex: none;
+  white-space: nowrap;
+  padding: 2px 7px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-dim);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.engine-card-badge.is-accent {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  color: var(--accent);
+}
+
+.engine-card-desc {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.approval-row.is-disabled {
+  opacity: 0.55;
+}

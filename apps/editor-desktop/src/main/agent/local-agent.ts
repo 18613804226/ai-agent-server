@@ -1,18 +1,26 @@
 import {
-    AgentOrchestrator,
-    classifyComplexity,
-    loadModelCascadeConfig,
-    resolveModelCandidates,
-    SimpleLock,
-    type AgentDefinition,
-    type AgentEvent,
-    type AgentPromptContext,
-    type ApprovalHook,
-    type ApprovalPolicy,
-    type ClarificationHook,
-    type FileChange,
-    type FileEdit,
-  } from '@repo/agent-orchestrator';
+  AgentOrchestrator,
+  classifyComplexity,
+  loadModelCascadeConfig,
+  resolveModelCandidates,
+  SimpleLock,
+  type AgentDefinition,
+  type AgentEvent,
+  type AgentPromptContext,
+  type ApprovalHook,
+  type ApprovalPolicy,
+  type ClarificationHook,
+  type FileChange,
+  type FileEdit,
+  type GraphCheckpointSummary,
+  type OrchestratorEngine,
+} from '@repo/agent-orchestrator';
+import {
+  FileCheckpointSaver,
+  LangGraphOrchestrator,
+} from '@repo/agent-orchestrator-langgraph';
+import { app } from 'electron';
+import { join } from 'node:path';
 import { createEditorAgent, previewApproval, restoreChanges } from '@repo/editor-agent';
 import type { PendingEditStore } from '@repo/editor-agent';
 import { ArtifactStore } from '@repo/agent-orchestrator';
@@ -41,7 +49,8 @@ const RISKY_COMMAND =
  * 模型客户端是懒加载的，读工作区/列目录不需要 API Key。
  */
 export class LocalAgent {
-  private orchestrator: AgentOrchestrator | null = null;
+  private orchestrator: OrchestratorEngine | null = null;
+  private checkpointSaver: FileCheckpointSaver | null = null;
   private workspaceRoots: string[];
   private agent: AgentDefinition | null = null;
   /** 本轮工具产生的文件改动 */
@@ -379,7 +388,16 @@ export class LocalAgent {
     return this.agent;
   }
 
-  private ensureOrchestrator(): AgentOrchestrator {
+  private getCheckpointSaver(): FileCheckpointSaver {
+    if (!this.checkpointSaver) {
+      this.checkpointSaver = new FileCheckpointSaver(
+        join(app.getPath('userData'), 'langgraph-checkpoints', 'state.json'),
+      );
+    }
+    return this.checkpointSaver;
+  }
+
+  private ensureOrchestrator(): OrchestratorEngine {
     if (!this.orchestrator) {
       const cfg = getConfig();
       // 本地模式用「用户选的模型」，key 从 provider.apiKeyEnv 指向的环境变量读
@@ -394,7 +412,7 @@ export class LocalAgent {
         fallback: model,
         textComplexFallback: model,
       });
-      this.orchestrator = new AgentOrchestrator({
+      const shared = {
         getClient: () => resolved.client,
         modelConfig,
         showRoutingThought: true,
@@ -402,9 +420,110 @@ export class LocalAgent {
         zhipuLock: new SimpleLock(),
         // 模型空响应时自动追问，避免多步任务半路停住
         emptyRetryLimit: 2,
-      });
+      };
+      this.orchestrator =
+        cfg.agentEngine === 'langgraph'
+          ? new LangGraphOrchestrator({
+              ...shared,
+              checkpointer: this.getCheckpointSaver(),
+              defaultMultiRole: Boolean(cfg.langGraphMultiRole),
+            })
+          : new AgentOrchestrator(shared);
     }
     return this.orchestrator;
+  }
+
+  async getGraphHistory(threadId: string): Promise<GraphCheckpointSummary[]> {
+    if (!threadId) return [];
+    const cfg = getConfig();
+    if (cfg.agentEngine !== 'langgraph') return [];
+    try {
+      const orch = this.ensureOrchestrator();
+      if (orch instanceof LangGraphOrchestrator) {
+        return await orch.getHistory(threadId, 30);
+      }
+    } catch {
+      // 未配置可用模型时，直接新建临时实例只读历史检查点
+      const fallbackOrch = new LangGraphOrchestrator({
+        getClient: () => null,
+        modelConfig: loadModelCascadeConfig(),
+        showRoutingThought: false,
+        rateLimitRetries: 0,
+        zhipuLock: new SimpleLock(),
+        checkpointer: this.getCheckpointSaver(),
+      });
+      return await fallbackOrch.getHistory(threadId, 30);
+    }
+    return [];
+  }
+
+  async *replayFromCheckpoint(
+    threadId: string,
+    checkpointId: string,
+    overridePrompt: string | undefined,
+    signal: AbortSignal,
+  ): AsyncGenerator<AgentEvent> {
+    const agent = this.ensureAgent();
+    const orchestrator = this.ensureOrchestrator();
+    if (!(orchestrator instanceof LangGraphOrchestrator)) {
+      throw new Error('当前未启用 LangGraph 引擎，无法执行时间旅行分叉');
+    }
+    this.changes = [];
+    this.pendingEdits.clear();
+
+    const cfg = getConfig();
+    const resolved = resolveModel(cfg.providers, cfg.selectedModel);
+    const modelConfig = loadModelCascadeConfig({
+      textSimple: resolved.model.id,
+      textComplex: resolved.model.id,
+      textExpert: resolved.model.id,
+      visionPrimary: resolved.model.id,
+      fallback: resolved.model.id,
+      textComplexFallback: resolved.model.id,
+    });
+    const candidates = resolveModelCandidates(
+      { tier: 'text', complexity: 'complex', score: 0, reasons: [] },
+      { ...modelConfig, priorityModel: '' },
+      { zhipuAvailable: orchestrator.zhipuAvailable },
+    );
+
+    this.currentAbort = new AbortController();
+    const runSignal = signal
+      ? AbortSignal.any([signal, this.currentAbort.signal])
+      : this.currentAbort.signal;
+    this.runState = 'running';
+
+    try {
+      for await (const ev of orchestrator.replayFromCheckpoint({
+        threadId,
+        checkpointId,
+        overridePrompt,
+        runtimeInput: {
+          tools: agent.tools,
+          candidates,
+          verifyAfterTools: agent.verifyAfterTools,
+          editToolNames: agent.editToolNames,
+          maxToolRounds: agent.maxToolRounds,
+          approvalPolicy: agent.approvalPolicy,
+          requestApproval: agent.requestApproval,
+          requestClarification: agent.requestClarification,
+          multiRole: Boolean(cfg.langGraphMultiRole),
+          signal: runSignal,
+        },
+      })) {
+        if (ev.type === 'done') {
+          yield { ...ev, changes: this.changes };
+        } else {
+          yield ev;
+        }
+      }
+      this.runState = runSignal.aborted ? 'cancelled' : 'done';
+    } catch (error) {
+      this.runState = 'failed';
+      throw error;
+    } finally {
+      this.currentAbort = null;
+    }
   }
 
   async *run(
@@ -413,6 +532,7 @@ export class LocalAgent {
     history: Array<{ role: 'user' | 'assistant'; content: string }> = [],
     context?: AgentPromptContext,
     images: string[] = [],
+    sessionId?: string,
   ): AsyncGenerator<AgentEvent> {
     const agent = this.ensureAgent();
     const orchestrator = this.ensureOrchestrator();
@@ -436,11 +556,16 @@ export class LocalAgent {
     // 编排器内部的降级提示仍会照常输出。
     if (candidates.length) {
       const rounds = agent.maxToolRounds;
+      const cfg = getConfig();
+      const engineTag =
+        cfg.agentEngine === 'langgraph'
+          ? ` · 引擎：LangGraph${cfg.langGraphMultiRole ? ' (多角色)' : ''}`
+          : '';
       yield {
         type: 'thought',
         content: `当前模型：${candidates[0].model}${
           rounds ? ` · 循环上限：${rounds} 轮` : ''
-        }`,
+        }${engineTag}`,
       };
     }
 
@@ -487,6 +612,9 @@ export class LocalAgent {
         maxToolRounds: agent.maxToolRounds,
         approvalPolicy: agent.approvalPolicy,
         requestApproval: agent.requestApproval,
+        requestClarification: agent.requestClarification,
+        threadId: sessionId || this.checkpointId,
+        multiRole: Boolean(getConfig().langGraphMultiRole),
         signal: runSignal,
       })) {
         // 把本轮文件改动挂到 done 事件上，渲染层据此展示 diff；

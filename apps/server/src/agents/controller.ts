@@ -9,11 +9,16 @@ import {
   Res,
   Sse,
 } from '@nestjs/common';
-import { Observable } from 'rxjs';
+import { Observable, type Subscriber } from 'rxjs';
 import type { Response } from 'express';
 import { randomUUID } from 'crypto';
 import { buildEditorSystemPrompt, createEditorAgent } from '@repo/editor-agent';
-import type { ContextStats, RegisteredTool } from '@repo/agent-orchestrator';
+import type {
+  AgentEngineType,
+  AgentEvent,
+  ContextStats,
+  RegisteredTool,
+} from '@repo/agent-orchestrator';
 import { AuthService } from '../auth/auth.service.js';
 import { CurrentDevice } from '../auth/current-device.decorator.js';
 import { AgentRunner } from './runner.js';
@@ -85,6 +90,10 @@ export class AgentController {
       resume?: boolean;
       /** 本轮附带的图片（base64 data URL） */
       images?: string[];
+      /** 可选覆盖引擎：'custom' | 'langgraph' */
+      engine?: AgentEngineType;
+      /** LangGraph 多角色规划-编码-审查模式 */
+      multiRole?: boolean;
     },
     @Res({ passthrough: true }) res: Response,
   ): Promise<Observable<MessageEvent>> {
@@ -136,122 +145,54 @@ export class AgentController {
           let proxyTools: RegisteredTool[] | undefined;
           let systemPromptOverride: string | undefined;
           if (localTools) {
-            const base = createEditorAgent(workspaceRoots);
             systemPromptOverride = buildEditorSystemPrompt(
               workspaceRoots,
               body.workspaceSummary,
               body.context,
             );
-            proxyTools = base.tools.map((tool) => ({
-              definition: tool.definition,
-              handler: (args) =>
-                new Promise<string>((resolve, reject) => {
-                  const id = randomUUID();
-                  this.pending.register(runId, id, resolve, reject);
-                  subscriber.next({
-                    data: {
-                      type: 'tool_request',
-                      runId,
-                      id,
-                      name: tool.definition.function.name,
-                      args,
-                    },
-                  } as MessageEvent);
-                }),
-            }));
+            proxyTools = this.buildLocalProxyTools(
+              runId,
+              workspaceRoots,
+              subscriber,
+            );
           }
 
-          let fullReply = '';
-          let usedTokens = 0;
-          let usedModel = '';
-          let finishReason: string | undefined;
-          let truncated = false;
-          let contextStats: ContextStats | undefined;
+          const metrics = await this.forwardRunnerStream(
+            this.runner.run(agent, {
+              query,
+              history,
+              signal: abortController.signal,
+              modelOverride,
+              toolsOverride: proxyTools,
+              systemPromptOverride,
+              // 云端代理模式：工具在客户端执行，自动验证也必须由客户端发起
+              disableAutoVerify: localTools,
+              context: body.context,
+              images: body.images,
+              threadId: sessionId,
+              engine: body?.engine,
+              multiRole: body?.multiRole,
+            }),
+            subscriber,
+          );
 
-          for await (const ev of this.runner.run(agent, {
-            query,
-            history,
-            signal: abortController.signal,
-            modelOverride,
-            toolsOverride: proxyTools,
-            systemPromptOverride,
-            // 云端代理模式：工具在客户端执行，自动验证也必须由客户端发起
-            disableAutoVerify: localTools,
-            context: body.context,
-            images: body.images,
-          })) {
-            switch (ev.type) {
-              case 'thought':
-                subscriber.next({
-                  data: { type: 'thought', content: ev.content ?? '' },
-                } as MessageEvent);
-                break;
-              case 'content':
-                subscriber.next({
-                  data: { type: 'content', content: ev.content ?? '' },
-                } as MessageEvent);
-                break;
-              case 'tool_call':
-                subscriber.next({
-                  data: {
-                    type: 'tool_call',
-                    name: ev.name,
-                    args: ev.args,
-                    // ⚠️ 必须带上序号：UI 按 index 匹配 tool_result，
-                    //    丢掉后所有工具结果会互相覆盖（多轮调用时尤其明显）
-                    index: ev.index,
-                  },
-                } as MessageEvent);
-                break;
-              case 'tool_result':
-                subscriber.next({
-                  data: {
-                    type: 'tool_result',
-                    name: ev.name,
-                    result: ev.result,
-                    index: ev.index,
-                  },
-                } as MessageEvent);
-                break;
-              case 'file_edit':
-                subscriber.next({
-                  data: { type: 'file_edit', edit: ev.edit },
-                } as MessageEvent);
-                break;
-              case 'todo_list':
-                subscriber.next({
-                  data: { type: 'todo_list', todos: ev.todos },
-                } as MessageEvent);
-                break;
-              case 'error':
-                subscriber.next({
-                  data: { type: 'error', content: ev.content ?? '' },
-                } as MessageEvent);
-                break;
-              case 'done':
-                fullReply = ev.fullReply ?? '';
-                usedTokens = ev.tokens ?? 0;
-                usedModel = ev.model ?? '';
-                finishReason = ev.finishReason;
-                truncated = ev.truncated === true;
-                contextStats = ev.context;
-                break;
-            }
-          }
-
-          if (fullReply) {
-            await this.sessions.saveMessage(sessionId, 'assistant', fullReply);
+          if (metrics.fullReply) {
+            await this.sessions.saveMessage(
+              sessionId,
+              'assistant',
+              metrics.fullReply,
+            );
           }
           await this.sessions.touchSession(sessionId);
-          void this.authService.recordUsage(device?.id, usedTokens);
+          void this.authService.recordUsage(device?.id, metrics.usedTokens);
           subscriber.next({
             data: {
               type: 'done',
-              model: usedModel,
-              tokens: usedTokens,
-              finishReason,
-              truncated,
-              context: contextStats,
+              model: metrics.usedModel,
+              tokens: metrics.usedTokens,
+              finishReason: metrics.finishReason,
+              truncated: metrics.truncated,
+              context: metrics.contextStats,
             },
           } as MessageEvent);
           subscriber.complete();
@@ -307,6 +248,241 @@ export class AgentController {
   state(@Param('agentId') agentId: string, @Param('id') sessionId: string) {
     this.assertAgent(agentId);
     return this.runState.get(sessionId);
+  }
+
+  /** 查询 LangGraph 会话节点检查点轨迹（供云端模式时间旅行 UI 展示） */
+  @Get(':agentId/session/:id/graph-history')
+  async graphHistory(
+    @Param('agentId') agentId: string,
+    @Param('id') sessionId: string,
+  ) {
+    this.assertAgent(agentId);
+    return await this.runner.getGraphHistory(sessionId);
+  }
+
+  /** LangGraph 时间旅行：从指定检查点分叉重跑并流式推送 SSE */
+  @Post(':agentId/session/:id/time-travel')
+  @Sse()
+  async timeTravel(
+    @CurrentDevice() device: any,
+    @Param('agentId') agentId: string,
+    @Param('id') sessionId: string,
+    @Body()
+    body: {
+      checkpointId?: string;
+      overridePrompt?: string;
+      model?: string;
+      workspaceRoot?: string;
+      workspaceRoots?: string[];
+      localTools?: boolean;
+      multiRole?: boolean;
+    },
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<Observable<MessageEvent>> {
+    const agent = this.assertAgent(agentId);
+    const checkpointId =
+      typeof body?.checkpointId === 'string' ? body.checkpointId.trim() : '';
+    if (!checkpointId) {
+      throw new BadRequestException('checkpointId 不能为空');
+    }
+    const overridePrompt =
+      typeof body?.overridePrompt === 'string' && body.overridePrompt.trim()
+        ? body.overridePrompt.trim()
+        : undefined;
+    const modelOverride =
+      typeof body?.model === 'string' && body.model.trim()
+        ? body.model.trim()
+        : undefined;
+    const localTools = body?.localTools === true;
+    const workspaceRoots =
+      Array.isArray(body?.workspaceRoots) && body.workspaceRoots.length
+        ? body.workspaceRoots
+        : typeof body?.workspaceRoot === 'string' && body.workspaceRoot
+          ? [body.workspaceRoot]
+          : [process.cwd()];
+
+    await this.authService.assertQuota(device);
+
+    const abortController = new AbortController();
+    res.on('close', () => {
+      if (!res.writableFinished) abortController.abort();
+    });
+
+    return new Observable<MessageEvent>((subscriber) => {
+      const runId = randomUUID();
+      if (localTools) this.pending.createRun(runId);
+
+      void (async () => {
+        try {
+          if (overridePrompt) {
+            await this.sessions.saveMessage(
+              sessionId,
+              'user',
+              `⏪ [分叉重跑] ${overridePrompt}`,
+            );
+          }
+
+          const proxyTools = localTools
+            ? this.buildLocalProxyTools(runId, workspaceRoots, subscriber)
+            : undefined;
+
+          const metrics = await this.forwardRunnerStream(
+            this.runner.replayFromCheckpoint(agent, {
+              threadId: sessionId,
+              checkpointId,
+              overridePrompt,
+              signal: abortController.signal,
+              modelOverride,
+              toolsOverride: proxyTools,
+              disableAutoVerify: localTools,
+              multiRole: body?.multiRole,
+            }),
+            subscriber,
+          );
+
+          if (metrics.fullReply) {
+            await this.sessions.saveMessage(
+              sessionId,
+              'assistant',
+              metrics.fullReply,
+            );
+          }
+          await this.sessions.touchSession(sessionId);
+          void this.authService.recordUsage(device?.id, metrics.usedTokens);
+          subscriber.next({
+            data: {
+              type: 'done',
+              model: metrics.usedModel,
+              tokens: metrics.usedTokens,
+              finishReason: metrics.finishReason,
+              truncated: metrics.truncated,
+              context: metrics.contextStats,
+            },
+          } as MessageEvent);
+          subscriber.complete();
+        } catch (err) {
+          subscriber.error(err);
+        } finally {
+          if (localTools) this.pending.cleanup(runId);
+        }
+      })();
+
+      return () => {
+        abortController.abort();
+        if (localTools) this.pending.cleanup(runId);
+      };
+    });
+  }
+
+  private buildLocalProxyTools(
+    runId: string,
+    workspaceRoots: string[],
+    subscriber: Subscriber<MessageEvent>,
+  ): RegisteredTool[] {
+    const base = createEditorAgent(workspaceRoots);
+    return base.tools.map((tool) => ({
+      definition: tool.definition,
+      handler: (args) =>
+        new Promise<string>((resolve, reject) => {
+          const id = randomUUID();
+          this.pending.register(runId, id, resolve, reject);
+          subscriber.next({
+            data: {
+              type: 'tool_request',
+              runId,
+              id,
+              name: tool.definition.function.name,
+              args,
+            },
+          } as MessageEvent);
+        }),
+    }));
+  }
+
+  private async forwardRunnerStream(
+    events: AsyncIterable<AgentEvent>,
+    subscriber: Subscriber<MessageEvent>,
+  ): Promise<{
+    fullReply: string;
+    usedTokens: number;
+    usedModel: string;
+    finishReason?: string;
+    truncated: boolean;
+    contextStats?: ContextStats;
+  }> {
+    let fullReply = '';
+    let usedTokens = 0;
+    let usedModel = '';
+    let finishReason: string | undefined;
+    let truncated = false;
+    let contextStats: ContextStats | undefined;
+
+    for await (const ev of events) {
+      switch (ev.type) {
+        case 'thought':
+          subscriber.next({
+            data: { type: 'thought', content: ev.content ?? '' },
+          } as MessageEvent);
+          break;
+        case 'content':
+          subscriber.next({
+            data: { type: 'content', content: ev.content ?? '' },
+          } as MessageEvent);
+          break;
+        case 'tool_call':
+          subscriber.next({
+            data: {
+              type: 'tool_call',
+              name: ev.name,
+              args: ev.args,
+              index: ev.index,
+            },
+          } as MessageEvent);
+          break;
+        case 'tool_result':
+          subscriber.next({
+            data: {
+              type: 'tool_result',
+              name: ev.name,
+              result: ev.result,
+              index: ev.index,
+            },
+          } as MessageEvent);
+          break;
+        case 'file_edit':
+          subscriber.next({
+            data: { type: 'file_edit', edit: ev.edit },
+          } as MessageEvent);
+          break;
+        case 'todo_list':
+          subscriber.next({
+            data: { type: 'todo_list', todos: ev.todos },
+          } as MessageEvent);
+          break;
+        case 'error':
+          subscriber.next({
+            data: { type: 'error', content: ev.content ?? '' },
+          } as MessageEvent);
+          break;
+        case 'done':
+          fullReply = ev.fullReply ?? '';
+          usedTokens = ev.tokens ?? 0;
+          usedModel = ev.model ?? '';
+          finishReason = ev.finishReason;
+          truncated = ev.truncated === true;
+          contextStats = ev.context;
+          break;
+      }
+    }
+
+    return {
+      fullReply,
+      usedTokens,
+      usedModel,
+      finishReason,
+      truncated,
+      contextStats,
+    };
   }
 
   private assertAgent(agentId: string) {

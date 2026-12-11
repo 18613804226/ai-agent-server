@@ -762,6 +762,7 @@ backend（云端模式）
 ### 功能亮点
 
 - **AI 辅助编程**：
+  - **双引擎可切换架构（自研轻量引擎 / LangGraph 状态图）**：桌面端「设置 → Agent 引擎」或服务端环境变量 `AGENT_ENGINE=langgraph` 可随时切换；LangGraph 模式支持原生 `interrupt()` 审批断点、可选 **Plan → Code → Review** 多角色模式与节点级时间旅行分叉重跑（对比说明见 [docs/langgraph-vs-custom.md](docs/langgraph-vs-custom.md)）
   - **行内 AI 编辑（`Ctrl+K`）**：在选区或光标处就地指令改写并预览行内 diff，一键接受 / 拒绝
   - **AI Tab 灰色幽灵补全（Ghost Text）**：输入停顿自动给出光标后灰字续写，`Tab` 接受、`Esc` 取消，支持 LRU 缓存与设置开关
   - **项目规则注入与扩展 `@` 上下文**：自动注入工作区 `AGENTS.md` / `.cursorrules`；输入框 `@` 支持引用文件及 `@git` / `@terminal` / `@db`
@@ -827,6 +828,7 @@ backend（云端模式）
 | 包 | 职责 |
 |----|------|
 | `agent-orchestrator` | 模型级联、降级、流式 `tool_calls` 累积、工具循环、上下文治理、断点续跑状态机 |
+| `agent-orchestrator-langgraph` | 基于 LangGraph `StateGraph` 的可插拔编排引擎（`interrupt()` 审批、多角色规划审查、持久检查点与时间旅行） |
 | `editor-agent` | `createEditorTools(root)` 工厂：文件读写/搜索/glob/终端/git/`verify_workspace`/`read_artifact` |
 | `general-agent` | `createGeneralTools` / `createChatTools` + prompt + `festival_info`（含剩余天数计算） |
 | `agent-types` | 跨仓库 SSE 事件 / 工具契约类型 |

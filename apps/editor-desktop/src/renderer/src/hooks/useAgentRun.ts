@@ -6,7 +6,18 @@ import {
   type RefObject,
 } from 'react';
 import type { CodeEditorHandle } from '../components/CodeEditor';
-import type { ChatEvent, ChatHistoryItem, AgentPromptContext, AgentMode, AgentTransport, WorkspaceProvider, FileChange, ApprovalPreview, TodoItem } from '../mode/types';
+import type {
+  AgentEngine,
+  AgentMode,
+  AgentPromptContext,
+  AgentTransport,
+  ApprovalPreview,
+  ChatEvent,
+  ChatHistoryItem,
+  FileChange,
+  TodoItem,
+  WorkspaceProvider,
+} from '../mode/types';
 import type { ChatMsg } from '../components/ChatMessage';
 
 /** 当前会话的可变状态（由外部会话管理注入） */
@@ -60,6 +71,7 @@ export interface PendingClarification {
 interface UseAgentRunDeps {
   backend: AgentBackend;
   mode: AgentMode;
+  sessionId?: string;
   session: ChatSessionState;
   updateSession: (
     patch:
@@ -96,6 +108,7 @@ export function useAgentRun(deps: UseAgentRunDeps) {
   const {
     backend,
     mode,
+    sessionId,
     session,
     updateSession,
     activeFile,
@@ -409,7 +422,11 @@ export function useAgentRun(deps: UseAgentRunDeps) {
     ],
   );
 
-  const send = useCallback(async (modelOverride?: string) => {
+  const send = useCallback(
+    async (
+      modelOverride?: string,
+      engineOpts?: { engine?: AgentEngine; multiRole?: boolean },
+    ) => {
     const displayQuery = session.input.trim();
     if ((!displayQuery && !session.images.length) || streaming) return;
 
@@ -595,6 +612,9 @@ export function useAgentRun(deps: UseAgentRunDeps) {
           history,
           context: agentContext,
           images: session.images,
+          sessionId,
+          engine: engineOpts?.engine,
+          multiRole: engineOpts?.multiRole,
         },
       );
     } catch (e: any) {
@@ -625,6 +645,7 @@ export function useAgentRun(deps: UseAgentRunDeps) {
   }, [
     session.input,
     session.images,
+    sessionId,
     streaming,
     messages,
     backend,
@@ -714,6 +735,86 @@ export function useAgentRun(deps: UseAgentRunDeps) {
       void reloadRef.current();
     }
   }, [backend, applyAgentEvent, reloadRef, messages, updateSession]);
+
+  const loadGraphHistory = useCallback(async () => {
+    if (!backend.transport.getGraphHistory) return [];
+    return await backend.transport.getGraphHistory(sessionId || '');
+  }, [backend, sessionId]);
+
+  /** LangGraph 时间旅行：从检查点分叉重跑（本地/云端通用） */
+  const timeTravel = useCallback(
+    async (checkpointId: string, overridePrompt?: string) => {
+      if (streaming || !backend.transport.timeTravel) return;
+      setChanges([]);
+      setTodos([]);
+      const assistantId = crypto.randomUUID();
+      updateSession((prev) => ({
+        messages: [
+          ...prev.messages,
+          ...(overridePrompt?.trim()
+            ? [
+                {
+                  id: crypto.randomUUID(),
+                  role: 'user' as const,
+                  content: `⏪ [分叉重跑] ${overridePrompt.trim()}`,
+                  events: [],
+                },
+              ]
+            : []),
+          {
+            id: assistantId,
+            role: 'assistant' as const,
+            content: '',
+            thought: '',
+            events: [],
+          },
+        ],
+      }));
+      setStreaming(true);
+      setRunState('running');
+      abortRef.current = new AbortController();
+      try {
+        await backend.transport.timeTravel(
+          sessionId || '',
+          checkpointId,
+          overridePrompt,
+          (ev) => applyAgentEvent(ev, assistantId),
+          abortRef.current.signal,
+        );
+      } catch (e: any) {
+        if (e?.name !== 'AbortError') {
+          updateSession((prev) => ({
+            messages: [
+              ...prev.messages,
+              {
+                id: crypto.randomUUID(),
+                role: 'assistant',
+                content: `⚠️ ${e?.message || e}`,
+                events: [],
+              },
+            ],
+          }));
+        }
+      } finally {
+        setStreaming(false);
+        abortRef.current = null;
+        setPendingApproval(null);
+        setPendingClarification(null);
+        void reloadRef.current();
+      }
+    },
+    [
+      streaming,
+      backend,
+      sessionId,
+      setChanges,
+      updateSession,
+      setStreaming,
+      setRunState,
+      applyAgentEvent,
+      reloadRef,
+    ],
+  );
 
   const respondApproval = useCallback((approved: boolean) => {
     const request = pendingApproval;
@@ -812,6 +913,8 @@ export function useAgentRun(deps: UseAgentRunDeps) {
     pauseRun,
     cancelRun,
     resumeRun,
+    loadGraphHistory,
+    timeTravel,
     respondApproval,
     respondClarification,
     resolvePendingChanges,

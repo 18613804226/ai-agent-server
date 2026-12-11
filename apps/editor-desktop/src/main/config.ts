@@ -13,10 +13,12 @@ import {
   isLspLanguage,
   type LspServerConfig,
 } from '../shared/lsp.js';
+import type { AgentEngine } from '../shared/langgraph.js';
 
 export type { ModelConfig };
 export type { McpServerConfig };
 export type { LspServerConfig };
+export type { AgentEngine };
 
 export interface ProviderConfig {
   id: string;
@@ -51,6 +53,10 @@ export interface AppConfig {
   mcpServers: McpServerConfig[];
   /** 非 TS 语言服务器（LSP）配置 */
   lspServers?: LspServerConfig[];
+  /** Agent 编排引擎：自研轻量引擎（custom）或 LangGraph 状态图（langgraph） */
+  agentEngine: AgentEngine;
+  /** LangGraph 引擎是否开启多角色规划与审查节点（planner -> agent -> reviewer） */
+  langGraphMultiRole: boolean;
   local: {
     /** 上次打开的多个工作区文件夹（下次启动恢复） */
     workspaceRoots?: string[];
@@ -87,6 +93,8 @@ const DEFAULTS: AppConfig = {
   databaseApproval: 'ask',
   mcpServers: [],
   lspServers: structuredClone(DEFAULT_LSP_SERVERS),
+  agentEngine: 'custom',
+  langGraphMultiRole: false,
   local: { workspaceRoots: [] },
   remote: { model: '' },
 };
@@ -148,6 +156,8 @@ export function getConfig(): AppConfig {
             }))
         : [],
       lspServers: mergeLspServers(raw.lspServers),
+      agentEngine: raw.agentEngine === 'langgraph' ? 'langgraph' : 'custom',
+      langGraphMultiRole: Boolean(raw.langGraphMultiRole),
       local: {
         workspaceRoots: Array.isArray(raw.local?.workspaceRoots)
           ? raw.local.workspaceRoots
@@ -167,6 +177,8 @@ export function setConfig(next: AppConfig): AppConfig {
   const normalized: AppConfig = {
     ...next,
     lspServers: mergeLspServers(next.lspServers),
+    agentEngine: next.agentEngine === 'langgraph' ? 'langgraph' : 'custom',
+    langGraphMultiRole: Boolean(next.langGraphMultiRole),
   };
   mkdirSync(dirname(configPath()), { recursive: true });
   writeFileSync(configPath(), JSON.stringify(normalized, null, 2), 'utf8');

@@ -2,15 +2,19 @@ import {
   cancelAgentSession,
   createSession,
   getAgentRunState,
+  getRemoteGraphHistory,
   getToken,
   login,
   pauseAgentSession,
   streamChatWithTools,
+  streamTimeTravelWithTools,
 } from '../api';
 import type {
+  AgentEngine,
   AgentPromptContext,
   AgentTransport,
   ChatEvent,
+  GraphCheckpointSummary,
   RunStateInfo,
 } from './types';
 
@@ -28,6 +32,8 @@ export class RemoteTransport implements AgentTransport {
   private lastContext?: AgentPromptContext;
   private lastRoots: string[] = [];
   private lastSummary = '';
+  private lastModel?: string;
+  private lastMultiRole?: boolean;
   private eventUnsubscribe: (() => void) | null = null;
 
   get session(): string | null {
@@ -74,6 +80,9 @@ export class RemoteTransport implements AgentTransport {
         selection?: string;
       };
       images?: string[];
+      sessionId?: string;
+      engine?: AgentEngine;
+      multiRole?: boolean;
     },
   ): Promise<void> {
     const sessionId = await this.ensureSession();
@@ -107,6 +116,8 @@ export class RemoteTransport implements AgentTransport {
     this.lastContext = options?.context;
     this.lastRoots = roots.map((r) => r.path);
     this.lastSummary = workspaceSummary;
+    this.lastModel = options?.model;
+    this.lastMultiRole = options?.multiRole;
 
     this.controller = new AbortController();
     const combined = signal
@@ -137,6 +148,61 @@ export class RemoteTransport implements AgentTransport {
           workspaceSummary,
           context: options?.context,
           images: options?.images,
+          engine: options?.engine,
+          multiRole: options?.multiRole,
+        },
+      );
+    } finally {
+      this.unsubscribeEvents();
+    }
+  }
+
+  async getGraphHistory(_threadId: string): Promise<GraphCheckpointSummary[]> {
+    if (!this.sessionId) return [];
+    await ensureLogin();
+    return await getRemoteGraphHistory(this.sessionId);
+  }
+
+  async timeTravel(
+    _threadId: string,
+    checkpointId: string,
+    overridePrompt: string | undefined,
+    onEvent: (ev: ChatEvent) => void,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const sessionId = await this.ensureSession();
+    const roots = await window.electron.workspace.roots();
+    if (!roots.length) {
+      throw new Error('请先点击「打开文件夹」选择项目');
+    }
+    await window.electron.agent.resetChanges();
+
+    this.controller = new AbortController();
+    const combined = signal
+      ? AbortSignal.any([signal, this.controller.signal])
+      : this.controller.signal;
+
+    this.subscribeEvents(onEvent);
+    try {
+      await streamTimeTravelWithTools(
+        sessionId,
+        checkpointId,
+        overridePrompt,
+        (ev) => {
+          if (ev.type === 'done') {
+            void window.electron.agent
+              .getChanges()
+              .then((changes) => onEvent({ ...ev, changes } as ChatEvent));
+            return;
+          }
+          onEvent(ev as ChatEvent);
+        },
+        (name, args) => window.electron.agent.execTool(name, args),
+        {
+          signal: combined,
+          model: this.lastModel,
+          workspaceRoots: roots.map((r) => r.path),
+          multiRole: this.lastMultiRole,
         },
       );
     } finally {

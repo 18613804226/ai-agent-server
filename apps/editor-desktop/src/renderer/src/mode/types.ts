@@ -54,6 +54,10 @@ export interface AppConfig {
   mcpServers: McpServerConfig[];
   /** 非 TS 语言服务器（LSP）配置 */
   lspServers?: LspServerConfig[];
+  /** Agent 编排引擎 */
+  agentEngine?: AgentEngine;
+  /** LangGraph 多角色规划-编码-审查模式 */
+  langGraphMultiRole?: boolean;
   local: { workspaceRoot?: string };
   remote: { model?: string };
 }
@@ -66,6 +70,8 @@ export type {
 import type { McpServerConfig } from '../../../shared/mcp';
 export type { LspServerConfig, LspServerStatus } from '../../../shared/lsp';
 import type { LspServerConfig } from '../../../shared/lsp';
+export type { AgentEngine, GraphCheckpointSummary } from '../../../shared/langgraph';
+import type { AgentEngine, GraphCheckpointSummary } from '../../../shared/langgraph';
 
 /** 数据库连接类型与演示 id 统一从 shared 引用，避免主/渲染进程漂移 */
 export type {
@@ -232,10 +238,26 @@ export interface AgentTransport {
       context?: AgentPromptContext;
       /** 本轮附带的图片（base64 data URL） */
       images?: string[];
+      /** 会话 ID（供 LangGraph 持久化 Checkpointer 作为 thread_id） */
+      sessionId?: string;
+      /** 编排引擎覆盖 */
+      engine?: AgentEngine;
+      /** LangGraph 多角色规划-编码-审查模式 */
+      multiRole?: boolean;
     },
   ): Promise<void>;
   /** 断点续跑：从检查点继续（本地/云端都支持） */
   resume?(onEvent: (ev: ChatEvent) => void, signal?: AbortSignal): Promise<void>;
+  /** 查询 LangGraph 节点检查点历史（本地 / 云端共用） */
+  getGraphHistory?(threadId: string): Promise<GraphCheckpointSummary[]>;
+  /** LangGraph 时间旅行：从指定检查点分叉重跑 */
+  timeTravel?(
+    threadId: string,
+    checkpointId: string,
+    overridePrompt: string | undefined,
+    onEvent: (ev: ChatEvent) => void,
+    signal?: AbortSignal,
+  ): Promise<void>;
   /** 暂停当前运行 */
   pause(): Promise<RunStateInfo>;
   /** 取消当前运行 */

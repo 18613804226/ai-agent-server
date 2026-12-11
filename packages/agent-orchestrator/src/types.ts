@@ -290,6 +290,28 @@ export interface ContentGate {
   ) => import('./model-cascade.js').ModelCandidate[] | null;
 }
 
+export type AgentEngineType = 'custom' | 'langgraph';
+
+export interface GraphCheckpointSummary {
+  checkpointId: string;
+  threadId: string;
+  parentCheckpointId?: string;
+  step: number;
+  node: string;
+  nextNodes: string[];
+  summary: string;
+  messageCount: number;
+  round: number;
+  createdAt?: string;
+}
+
+export interface OrchestratorEngine {
+  readonly modelConfig: import('./model-cascade.js').ModelCascadeConfig;
+  readonly showRoutingThought: boolean;
+  readonly zhipuAvailable: boolean;
+  run(input: AgentInput, gate?: ContentGate): AsyncGenerator<AgentEvent>;
+}
+
 /** 编排器输入：一次对话运行所需的全部材料 */
 export interface AgentInput {
   /** 已组装好的消息序列（含 system / history / 本轮 user），编排器会就地追加 */
@@ -327,4 +349,10 @@ export interface AgentInput {
   };
   /** 客户端中断信号 */
   signal?: AbortSignal;
+  /** 可选线程 ID（LangGraph 检查点与时间旅行用） */
+  threadId?: string;
+  /** 可选检查点 ID（从指定节点分叉重跑用） */
+  checkpointId?: string;
+  /** 是否启用多角色规划-编码-审查模式（LangGraph 引擎用） */
+  multiRole?: boolean;
 }

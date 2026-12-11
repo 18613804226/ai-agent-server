@@ -144,6 +144,7 @@ backend（云端模式）
 ## 功能
 
 ### AI 辅助编程
+- **双引擎可切换架构（自研轻量引擎 / LangGraph 状态图）**：可在「设置 → Agent 引擎」切换；LangGraph 模式支持 `interrupt()` 原生审批断点、可选 **Plan → Code → Review** 多角色协同、节点轨迹与聊天区「时间旅行」分叉重跑（详见 [docs/langgraph-vs-custom.md](../../docs/langgraph-vs-custom.md)）
 - **行内 AI 编辑（Ctrl+K）**：在代码选区或光标处就地弹出指令浮层，流式生成行内 diff 预览，一键接受或拒绝
 - **AI Tab 灰色幽灵补全（Ghost Text）**：停止输入片刻后自动在光标后给出灰字续写建议，支持 `Tab` 接受、`Esc` 取消、LRU 缓存及设置开关
 - **项目规则注入与丰富 `@` 上下文**：自动读取工作区根目录的 `AGENTS.md` / `.cursorrules` 注入系统提示；输入框 `@` 支持引用工作区文件及 `@git`（当前改动）、`@terminal`（最近终端输出与报错）、`@db`（当前数据库结构）

@@ -10,6 +10,7 @@ import { ChatMessage, formatElapsed, type ChatMsg } from './ChatMessage';
 import { ChatPromptRail } from './ChatPromptRail';
 import { InlineApprovalCard, InlineAskUserCard } from './chat/InlineCards';
 import { Composer } from './Composer';
+import { GraphHistoryPopover } from './GraphHistoryPopover';
 import { SessionHistoryPopover } from './SessionHistoryPopover';
 import { TodoPanel } from './TodoPanel';
 import type { ProjectRuleSummary } from '../../../shared/inline-edit';
@@ -73,6 +74,8 @@ export function ChatPanel({
   onResume,
   onCancel,
   onUndo,
+  onLoadGraphHistory,
+  onTimeTravel,
   onSelectDiff,
   onModelChange,
   onToggleApproval,
@@ -129,6 +132,8 @@ export function ChatPanel({
   onResume: () => void;
   onCancel: () => void;
   onUndo: () => void;
+  onLoadGraphHistory?: () => Promise<import('../mode/types').GraphCheckpointSummary[]>;
+  onTimeTravel?: (checkpointId: string, overridePrompt?: string) => void;
   onSelectDiff: (c: FileChange, list?: FileChange[]) => void;
   onModelChange: (id: string) => void;
   onToggleApproval: () => void;
@@ -140,21 +145,23 @@ export function ChatPanel({
 }) {
   const stickToBottomRef = useRef(true);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [graphHistoryOpen, setGraphHistoryOpen] = useState(false);
   const historyWrapRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!historyOpen) return;
+    if (!historyOpen && !graphHistoryOpen) return;
     const onPointerDown = (e: PointerEvent) => {
       if (
         historyWrapRef.current &&
         !historyWrapRef.current.contains(e.target as Node)
       ) {
         setHistoryOpen(false);
+        setGraphHistoryOpen(false);
       }
     };
     window.addEventListener('pointerdown', onPointerDown);
     return () => window.removeEventListener('pointerdown', onPointerDown);
-  }, [historyOpen]);
+  }, [historyOpen, graphHistoryOpen]);
 
   /** 用户手动滚动后，离开底部就中断自动贴底 */
   const onScroll = () => {
@@ -227,13 +234,48 @@ export function ChatPanel({
           </button>
         </div>
         <div className="chat-header-actions" ref={historyWrapRef}>
+          {config?.agentEngine === 'langgraph' &&
+          onTimeTravel &&
+          onLoadGraphHistory ? (
+            <button
+              type="button"
+              className={`icon-btn${graphHistoryOpen ? ' active' : ''}`}
+              title="LangGraph 检查点轨迹与时间旅行"
+              aria-label="LangGraph 时间旅行"
+              aria-expanded={graphHistoryOpen}
+              onClick={() => {
+                setHistoryOpen(false);
+                setGraphHistoryOpen((v) => !v);
+              }}
+            >
+              <svg
+                viewBox="0 0 16 16"
+                width="15"
+                height="15"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="3.5" cy="8" r="1.5" />
+                <circle cx="12.5" cy="4" r="1.5" />
+                <circle cx="12.5" cy="12" r="1.5" />
+                <path d="M5 7.5 11 4.5M5 8.5l6 3" />
+              </svg>
+            </button>
+          ) : null}
           <button
             type="button"
             className={`icon-btn${historyOpen ? ' active' : ''}`}
             title={`历史会话 (${sessions.length})`}
             aria-label="历史会话"
             aria-expanded={historyOpen}
-            onClick={() => setHistoryOpen((v) => !v)}
+            onClick={() => {
+              setGraphHistoryOpen(false);
+              setHistoryOpen((v) => !v);
+            }}
           >
             <svg
               viewBox="0 0 16 16"
@@ -259,6 +301,15 @@ export function ChatPanel({
               onDelete={onDeleteSession}
               onClearOthers={onClearOtherSessions}
               onClose={() => setHistoryOpen(false)}
+            />
+          ) : null}
+          {graphHistoryOpen && onTimeTravel && onLoadGraphHistory ? (
+            <GraphHistoryPopover
+              sessionId={sessionId}
+              streaming={streaming}
+              onLoadHistory={onLoadGraphHistory}
+              onTimeTravel={onTimeTravel}
+              onClose={() => setGraphHistoryOpen(false)}
             />
           ) : null}
         </div>

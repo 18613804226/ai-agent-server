@@ -45,6 +45,7 @@ import type {
   LspPosition,
   LspServerStatus,
 } from '../../shared/lsp';
+import type { GraphCheckpointSummary } from '../../shared/langgraph';
 
 export {};
 
@@ -245,6 +246,7 @@ declare global {
             selection?: string;
           },
           images?: string[],
+          sessionId?: string,
         ): Promise<void>;
         execTool(
           name: string,
@@ -272,6 +274,12 @@ declare global {
         pause(): Promise<RunStateInfo>;
         cancel(): Promise<RunStateInfo>;
         resume(): Promise<RunStateInfo>;
+        graphHistory?(threadId: string): Promise<GraphCheckpointSummary[]>;
+        timeTravel?(payload: {
+          threadId: string;
+          checkpointId: string;
+          overridePrompt?: string;
+        }): Promise<void>;
         onEvent(cb: (ev: ChatEvent) => void): () => void;
       };
       chat: {

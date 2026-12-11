@@ -1,8 +1,9 @@
 import type {
+  AgentPromptContext,
   AgentTransport,
   ChatEvent,
   ChatHistoryItem,
-  AgentPromptContext,
+  GraphCheckpointSummary,
   RunStateInfo,
   WorkspaceNode,
   WorkspaceProvider,
@@ -22,6 +23,7 @@ export class LocalTransport implements AgentTransport {
       history?: ChatHistoryItem[];
       context?: AgentPromptContext;
       images?: string[];
+      sessionId?: string;
     },
   ): Promise<void> {
     this.unsubscribe?.();
@@ -36,6 +38,7 @@ export class LocalTransport implements AgentTransport {
         options?.history,
         options?.context,
         options?.images,
+        options?.sessionId,
       );
     } finally {
       signal?.removeEventListener('abort', onAbort);
@@ -56,6 +59,40 @@ export class LocalTransport implements AgentTransport {
     signal?.addEventListener('abort', onAbort);
     try {
       await window.electron.agent.resume();
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
+      this.unsubscribe?.();
+      this.unsubscribe = undefined;
+    }
+  }
+
+  async getGraphHistory(threadId: string): Promise<GraphCheckpointSummary[]> {
+    if (typeof window.electron.agent.graphHistory !== 'function') return [];
+    return await window.electron.agent.graphHistory(threadId);
+  }
+
+  async timeTravel(
+    threadId: string,
+    checkpointId: string,
+    overridePrompt: string | undefined,
+    onEvent: (ev: ChatEvent) => void,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (typeof window.electron.agent.timeTravel !== 'function') {
+      throw new Error('时间旅行接口尚未就绪，请重启应用以加载更新');
+    }
+    this.unsubscribe?.();
+    this.unsubscribe = window.electron.agent.onEvent((ev) =>
+      onEvent(ev as ChatEvent),
+    );
+    const onAbort = () => void window.electron.agent.abort();
+    signal?.addEventListener('abort', onAbort);
+    try {
+      await window.electron.agent.timeTravel({
+        threadId,
+        checkpointId,
+        overridePrompt,
+      });
     } finally {
       signal?.removeEventListener('abort', onAbort);
       this.unsubscribe?.();

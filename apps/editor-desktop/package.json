@@ -19,6 +19,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@repo/agent-orchestrator": "workspace:*",
+    "@repo/agent-orchestrator-langgraph": "workspace:*",
     "@repo/editor-agent": "workspace:*",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-web-links": "^0.12.0",

@@ -33,6 +33,7 @@
     "@prisma/adapter-pg": "^7.10.0",
     "@prisma/client": "^7.10.0",
     "@repo/agent-orchestrator": "workspace:*",
+    "@repo/agent-orchestrator-langgraph": "workspace:*",
     "@repo/editor-agent": "workspace:*",
     "@repo/general-agent": "workspace:*",
     "axios": "^1.20.0",
