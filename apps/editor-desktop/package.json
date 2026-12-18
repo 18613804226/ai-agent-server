@@ -21,22 +21,17 @@
     "@repo/agent-orchestrator": "workspace:*",
     "@repo/agent-orchestrator-langgraph": "workspace:*",
     "@repo/editor-agent": "workspace:*",
-    "@xterm/addon-fit": "^0.11.0",
-    "@xterm/addon-web-links": "^0.12.0",
-    "@xterm/xterm": "^6.0.0",
     "dotenv": "^18.0.1",
-    "monaco-editor": "^0.52.0",
     "mysql2": "^3.24.4",
     "node-pty": "^1.1.0",
     "openai": "^7.20.0",
     "pg": "^8.23.0",
-    "prettier": "^3.4.2",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "react-markdown": "^10.1.0",
-    "remark-gfm": "^4.0.1"
+    "prettier": "^3.4.2"
   },
   "devDependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-web-links": "^0.12.0",
+    "@xterm/xterm": "^6.0.0",
     "@types/node": "^24.0.0",
     "@types/pg": "^8.23.1",
     "@types/react": "^19.3.0",
@@ -45,6 +40,11 @@
     "electron": "^45.1.0",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
+    "monaco-editor": "^0.52.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
     "typescript": "^5.7.2",
     "vite": "^8.3.5"
   }

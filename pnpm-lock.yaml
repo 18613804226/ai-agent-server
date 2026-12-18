@@ -29,21 +29,9 @@ importers:
       '@repo/editor-agent':
         specifier: workspace:*
         version: link:../../packages/editor-agent
-      '@xterm/addon-fit':
-        specifier: ^0.11.0
-        version: 0.11.0
-      '@xterm/addon-web-links':
-        specifier: ^0.12.0
-        version: 0.12.0
-      '@xterm/xterm':
-        specifier: ^6.0.0
-        version: 6.0.0
       dotenv:
         specifier: ^18.0.1
         version: 18.0.9
-      monaco-editor:
-        specifier: ^0.52.0
-        version: 0.52.2
       mysql2:
         specifier: ^3.24.4
         version: 3.24.4(@types/node@24.19.2)
@@ -59,18 +47,6 @@ importers:
       prettier:
         specifier: ^3.4.2
         version: 3.9.10
-      react:
-        specifier: ^19.3.1
-        version: 19.3.1
-      react-dom:
-        specifier: ^19.3.1
-        version: 19.3.1(react@19.3.1)
-      react-markdown:
-        specifier: ^10.1.0
-        version: 10.1.0(@types/react@19.3.0)(react@19.3.1)
-      remark-gfm:
-        specifier: ^4.0.1
-        version: 4.0.1
     devDependencies:
       '@types/node':
         specifier: ^24.0.0
@@ -87,6 +63,15 @@ importers:
       '@vitejs/plugin-react':
         specifier: ^6.1.2
         version: 6.1.2(vite@8.3.5(@types/node@24.19.2)(jiti@2.7.0))
+      '@xterm/addon-fit':
+        specifier: ^0.11.0
+        version: 0.11.0
+      '@xterm/addon-web-links':
+        specifier: ^0.12.0
+        version: 0.12.0
+      '@xterm/xterm':
+        specifier: ^6.0.0
+        version: 6.0.0
       electron:
         specifier: ^45.1.0
         version: 45.1.0
@@ -96,6 +81,21 @@ importers:
       electron-vite:
         specifier: ^6.0.0
         version: 6.0.0(vite@8.3.5(@types/node@24.19.2)(jiti@2.7.0))
+      monaco-editor:
+        specifier: ^0.52.0
+        version: 0.52.2
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.3.1
+        version: 19.3.1(react@19.3.1)
+      react-markdown:
+        specifier: ^10.1.0
+        version: 10.1.0(@types/react@19.3.0)(react@19.3.1)
+      remark-gfm:
+        specifier: ^4.0.1
+        version: 4.0.1
       typescript:
         specifier: ^5.7.2
         version: 5.9.3
