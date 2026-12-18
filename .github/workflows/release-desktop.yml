@@ -162,6 +162,9 @@ jobs:
       contents: write
 
     steps:
+      - name: Checkout source
+        uses: actions/checkout@v5
+
       - name: Download Windows artifacts
         uses: actions/download-artifact@v5
         with:
