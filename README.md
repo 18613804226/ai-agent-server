@@ -139,7 +139,7 @@ docker compose -f docker-compose.4001.yml --env-file apps/server/.env up -d --no
 |--------|----------|------|
 | [ci.yml](.github/workflows/ci.yml) | Push（`main` / `feat/**`）、PR、手动 | Ubuntu 跑全包与后端构建 / Lint / 单测；Windows 跑桌面端依赖构建、`typecheck` 与 `build` |
 | [deploy.yml](.github/workflows/deploy.yml) | Push 到 `main`（忽略仅桌面/文档改动）、手动 | 先跑后端构建与单测门禁，通过后 SSH 更新阿里云 ECS、同步表结构并重启容器 |
-| [release-desktop.yml](.github/workflows/release-desktop.yml) | Tag 推送（`desktop-v*`）或手动触发 | Windows 打包 `-Setup.exe` 与 `-Portable.exe`，上传 Artifact，通过 SSH 推送至阿里云，并可自动创建 GitHub Release（手动触发默认勾选 `publish_release`，`release_tag` 留空自动生成） |
+| [release-desktop.yml](.github/workflows/release-desktop.yml) | Tag 推送（`desktop-v*`）或手动触发 | Windows 打包 `-Setup.exe` 与 `-Portable.exe`，上传 Artifact、通过 SSH 推送便携版及 `DieTai-Editor-Desktop-latest.exe` 到阿里云，并可自动创建 GitHub Release（手动触发默认勾选 `publish_release`，`release_tag` 留空自动生成） |
 
 ```bash
 # 示例：通过 Tag 触发桌面端 Release 发布（也可直接在 GitHub Actions 手动点 Run workflow）
@@ -147,4 +147,4 @@ git tag desktop-v0.1.0
 git push origin desktop-v0.1.0
 ```
 
-桌面端发布复用仓库部署 Secrets：`SSH_PRIVATE_KEY`（必填），`SERVER_HOST` / `SERVER_USER`（默认 `8.148.205.221` / `deploy`），`SSH_PORT`（默认 `22`），以及可选的 `EDITOR_REMOTE_DIR`（默认 `/var/www/downloads/editor`）。Actions 手动运行和 `desktop-v*` Tag 构建都会把安装包、便携版与 `.blockmap` 上传到该目录。
+桌面端发布复用仓库部署 Secrets：`SSH_PRIVATE_KEY`（必填），`SERVER_HOST` / `SERVER_USER`（默认 `8.148.205.221` / `deploy`），`SSH_PORT`（默认 `22`），以及可选的 `EDITOR_REMOTE_DIR`（默认 `/var/www/downloads/editor`）。Actions 手动运行和 `desktop-v*` Tag 构建会把便携版及稳定文件名 `DieTai-Editor-Desktop-latest.exe` 上传到该目录；GitHub Release 仍附带安装版、便携版与 `.blockmap`。

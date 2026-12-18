@@ -129,11 +129,14 @@ jobs:
           fi
 
           shopt -s nullglob
-          packages=(release/*.exe release/*.blockmap)
-          if [[ ${#packages[@]} -eq 0 ]]; then
-            echo "No Windows release packages were downloaded." >&2
+          portable=(release/*-Portable.exe)
+          if [[ ${#portable[@]} -ne 1 ]]; then
+            echo "Expected exactly one Windows portable package, found ${#portable[@]}." >&2
             exit 1
           fi
+          latest=release/DieTai-Editor-Desktop-latest.exe
+          cp -- "${portable[0]}" "$latest"
+          packages=("${portable[0]}" "$latest")
 
           install -d -m 700 ~/.ssh
           printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
