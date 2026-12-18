@@ -8,7 +8,11 @@ export default defineConfig({
   main: {
     plugins: [
       externalizeDepsPlugin({
-        exclude: ['@repo/editor-agent', '@repo/agent-orchestrator'],
+        exclude: [
+          '@repo/editor-agent',
+          '@repo/agent-orchestrator',
+          '@repo/agent-orchestrator-langgraph',
+        ],
       }),
     ],
   },
