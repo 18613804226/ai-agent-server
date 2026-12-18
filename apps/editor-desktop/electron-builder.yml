@@ -35,7 +35,7 @@ win:
         - x64
 
 nsis:
-  artifactName: '${productName}-${version}-${arch}-Setup.${ext}'
+  artifactName: 'DieTai-Editor-Desktop-${version}-${arch}-Setup.${ext}'
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
@@ -44,4 +44,4 @@ nsis:
   shortcutName: DieTai Editor Desktop
 
 portable:
-  artifactName: '${productName}-${version}-${arch}-Portable.${ext}'
+  artifactName: 'DieTai-Editor-Desktop-${version}-${arch}-Portable.${ext}'

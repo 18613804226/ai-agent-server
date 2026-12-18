@@ -87,6 +87,7 @@ pnpm --filter @repo/editor-desktop dist:win   # 构建并生成 Windows 安装�
 `Release Editor Desktop (Windows)`，或推送 `desktop-v*` Tag。工作流会上传安装包、便携版与
 `.blockmap` 到服务器；需配置 `SSH_PRIVATE_KEY`，并可用 `SERVER_HOST`、`SERVER_USER`、
 `SSH_PORT` 与 `EDITOR_REMOTE_DIR` 覆盖连接参数（默认目录为 `/var/www/downloads/editor`）。
+安装包文件名不含空格，例如 `DieTai-Editor-Desktop-0.1.0-x64-Setup.exe`。
 
 产物在 `out/` 与 `release/`：
 
